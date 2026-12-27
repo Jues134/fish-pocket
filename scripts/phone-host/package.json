@@ -1,0 +1,13 @@
+{
+  "name": "fish-pocket-phone-host",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {
+    "@anywhere-labs/aap": "https://raw.githubusercontent.com/anywhere-labs/Agents-Anywhere/96ba9434039a2075b4b6a2ec31e46458b7ddc3d9/vendor/aap/anywhere-labs-aap-0.1.0.tgz",
+    "meshcall": "0.5.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1"
+  }
+}

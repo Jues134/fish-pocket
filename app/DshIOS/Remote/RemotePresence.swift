@@ -33,7 +33,7 @@ final class RemotePresence {
     /// A request waits where the user is not looking: in the app a toast with the way there;
     /// away from it the Live Activity says so, or a notification where those are switched off
     /// (only when notifications are already allowed: this never asks).
-    private func announce(_ attention: [RemoteSession], requests: [String: RemoteNotice], in app: AppModel) {
+    private func announce(_ attention: [RemoteSession], requests: [String: RemoteRequest], in app: AppModel) {
         announced.formIntersection(Set(requests.values.map(\.id)))
         for session in attention {
             guard let request = requests[session.id], !announced.contains(request.id) else { continue }
@@ -43,7 +43,7 @@ final class RemotePresence {
             if active, app.currentSession == selection { continue }
             if !active, ActivityAuthorizationInfo().areActivitiesEnabled { continue }
             let text = request.isApproval ? String(localized: "「\(session.displayTitle)」等你允许") : String(localized: "「\(session.displayTitle)」等你回答")
-            BotNotifier.announce(text, detail: request.summary, app: app) { [weak app] in app?.open(session: selection) }
+            BotNotifier.announce(text, detail: request.line, app: app) { [weak app] in app?.open(session: selection) }
         }
     }
 }

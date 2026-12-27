@@ -23,10 +23,11 @@ struct BotEarlierParts: View {
     @State private var nearTop = false
     /// It is on screen: the row below it is the one the reader is on.
     @State private var inView = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let rows = self.rows
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: ReadingType.at(dynamicTypeSize).rowSpacing) {
             top
             ForEach(rows, id: \.id) { row in self.row(row.item).id(row.id) }
             if rows.contains(where: { $0.item["kind"].string != "divider" }) { Self.partLine(startedAt) }
@@ -122,9 +123,7 @@ struct BotEarlierParts: View {
         let team = app.botTeam
         switch item["kind"].string {
         case "user":
-            QuotedText(text: item["text"].string ?? "").font(.callout)
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .userBubble()
+            QuotedText(text: item["text"].string ?? "").bubbleText()
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 60)
                 .textSelection(.enabled)

@@ -27,7 +27,20 @@ App Store 上有两个 App：大陆版（`com.wsw.dsh-ios`）和国际版「Fish
   - **配置页底部一行**（`OwnServiceFooter`）：上面这些配置页底部都有一行短说明；DeepSeek API Key 的弹框、「添加 DeepSeek API Key 开始使用」和网页搜索里的旧版 DeepSeek 搜索没有页底，写在它们自己的说明下面。
   - 说明页和那一行的文字是用户审定的，一字不改。现在接上的入口：模型设置的 DeepSeek API Key、首次使用的「添加 DeepSeek API Key 开始使用」、「模型」页的添加提供商和每个提供商的编辑页（含高级里的 API 地址）、自定义 API、生图的每个 API Key 渠道和 ComfyUI、语音输入 / 朗读 / 语音通话里选火山引擎自己的 Key、「全部设置」和插件详情页里模型服务的通用表单（`llm-` 开头的，DeepSeek 账号除外）、网页搜索选旧版 DeepSeek 搜索时。以后新加用户自己填 Key 或地址的模型、生图、语音服务入口，同样接上这两样。国际版两样都没有。
   - **换到不是 Fish Pocket 的连接方式、登录 DeepSeek 账号前，也每次说清楚**（`Views/LineNotice.swift`，和说明页同一种底部卡片 `NoticeCard`，文字另写，说明页的不动）：选模型的列表（`ModelSearchList` 的每个入口：新会话顶栏、标题菜单、「＋」面板、默认模型、Bot 的模型页）、新建 Bot 的模型、Bot 还没有模型时那张卡片，切过去的连接方式和当前的不同、又不是 Fish Pocket 时先弹「切换到「名字」」，同一种连接方式里换模型不弹，点「取消」就不换。登录 DeepSeek 账号前（`SignInSheet.start()`，各处的「登录 DeepSeek」都走它）先弹「使用你自己的模型服务」。两张都写：对话从这台设备直接发给服务商、不经过 Fish Pocket 的服务器，Fish Pocket 不做安全审核、内容安全自己负责，AI 的回复要注意甄别。以后新加能换到这类连接方式的入口，同样接上。
-- **大陆版里用户自己填的内容都要登录 Fish Pocket 账号并过审核，和 AI 的对话除外**（`Views/FishPocketGate.swift`、`Core/NameCheck.swift`、`Core/AvatarCheck.swift`）。文字一律走 `/v1/texts/check`，**一次保存的几项放进同一个请求**（`{"scene":…,"items":[{kind,text}]}`，最多 16 项，回 `{ok, refused:[kind]}`），不逐项发；照片走 `/v1/avatars/check`（Bot 是 `bot`、群聊是 `group`、Mini App 的图标是 `miniapp`，图缩到 512 像素以内转 JPEG）。**每个审核请求都带 `scene`**，说明是在哪个功能里填的（`ReviewScene`：`bot_create`、`bot_profile`、`group_create`、`schedule_edit`、`pet_rename` 等），以后服务端可以按场景分别处理。查的有：Bot 和群聊的名字（`bot`、`group`），Bot 的「负责什么」、工作说明、新建时的第一件事（`bot_role`、`bot_instructions`、`bot_brief`），群公告、新建群聊的第一句话、群目标（`group_notice`、`group_brief`、`group_goal`），定时任务的名字和要做的事（`schedule_title`、`schedule_prompt`），团队设置里的能力（`capability`），语音消息「什么时候发」的规则（`voice_rule`，大陆版改成点「保存」再存），桌宠名、自定义音色名（`pet_name`、`voice_name`），以及 Bot 和群聊的照片（新建 Bot 时也能直接选照片），Mini App 的图标（Agent 画的，见 Mini Apps 一节的「图标」）。只在用户新建、修改的那一下查，已经存下的不回头补查（以前进 Bot 列表时会补查已有的群名、不能用的改回成员名，已经去掉）。不查的：会话改名（会话的标题是 AI 起的，AI 写的东西已经审过），文件夹、终端、自定义连接器的名字（太多、太细），和 AI 的对话（输入框、回答 Agent 的提问、Bot 卡片里的表单、记忆对话、Mini App 发给 Agent 的话，照原来的策略由服务端在对话时审），举报，API Key、令牌、密码、地址、端口、邮箱、手机号、验证码和邀请码、定时规则、搜索框、插件和模型的配置表单，监护人的称呼和手机号（只存在本机），密钥的「用途」，Bot 起草的邮件正文，桌宠导入的文件，内置形象，「移除照片，显示成员」。保存时没登录的先弹一张卡说为什么（`FishPocketGate.Reason`，Bot 和群聊的资料、名字、照片、其他内容各一句），点「登录」打开 Fish Pocket 登录页（`FishPocketPage`，登录完、要绑手机号的绑好后自己关），登录后再查，不登录存不了。弹出页里的提示要盖在弹出页上面，弹出页加 `.sheetNotices()`。新加用户能填的地方，按这条接上 `NameCheck.review`（自己显示原因）或 `NameCheck.approve`（没过时弹提示），`kind` 在 App 的 `NameCheck.Kind` 和服务端的名单里同时加，在 `ReviewScene` 里给它一个新的场景。只有明确回 `{"ok":false}` 才拦，别的回复、出错、3 秒超时都放行。一个账号短时间内要审的太多时，服务端回 `{"ok":false,"limited":true}` 而不是 429（429 会被放行，等于让故意把次数用完的人下一个直接不审），这不是对内容的结论：照片提示「操作太频繁，请稍后再试」，不记到本机；Mini App 图标接着等审核，下次再问；文字照没通过显示。查过的结果存在本机，但保存时每次都重新问服务端（服务端自己按内容缓存），服务端连不上时才用本机记下的结果：审核关着时放行过的内容，打开审核后再保存照样会被查。Agent 用 DS Bot 自己的工具（`create_bot`、`update_bot`、`create_group`、`update_group`）建 Bot 和群、改名字、文字和照片，不审、也不要求登录：Agent 写的东西在对话里已经审过（以前引擎里拦过一阵，已经整个拿掉，别加回来）。唯一的例外是 Agent 给 Mini App 画的图标（用户定的）：对话审核只看文字，SVG 里画的人像只是一串坐标，用户自己的 Key 聊天时对话本身也不审，而图标会显示在 Tab 栏这类 App 自己的界面上。网页版里改的也不管。国际版不查、不要求登录。
+- **大陆版里用户自己填的内容都要登录 Fish Pocket 账号并过审核，和 AI 的对话除外**（`Views/FishPocketGate.swift`、`Core/NameCheck.swift`、`Core/AvatarCheck.swift`）。文字一律走 `/v1/texts/check`，**一次保存的几项放进同一个请求**（`{"scene":…,"items":[{kind,text}]}`，最多 16 项，回 `{ok, refused:[kind]}`），不逐项发；照片走 `/v1/avatars/check`（Bot 是 `bot`、群聊是 `group`、Mini App 的图标是 `miniapp`，图缩到 512 像素以内转 JPEG）。**每个审核请求都带 `scene`**，说明是在哪个功能里填的（`ReviewScene`：`bot_create`、`bot_profile`、`group_create`、`schedule_edit`、`pet_rename` 等），以后服务端可以按场景分别处理。查的有：Bot 和群聊的名字（`bot`、`group`），Bot 的「负责什么」、工作说明、新建时的第一件事（`bot_role`、`bot_instructions`、`bot_brief`），群公告、新建群聊的第一句话、群目标（`group_notice`、`group_brief`、`group_goal`），定时任务的名字和要做的事（`schedule_title`、`schedule_prompt`），团队设置里的能力（`capability`），语音消息「什么时候发」的规则（`voice_rule`，大陆版改成点「保存」再存），桌宠名、自定义音色名（`pet_name`、`voice_name`），以及 Bot 和群聊的照片（新建 Bot 时也能直接选照片），Mini App 的图标（Agent 画的，见 Mini Apps 一节的「图标」）。只在用户新建、修改的那一下查，已经存下的不回头补查（以前进 Bot 列表时会补查已有的群名、不能用的改回成员名，已经去掉）。不查的：会话改名（会话的标题是 AI 起的，AI 写的东西已经审过），文件夹、终端、自定义连接器的名字（太多、太细），和 AI 的对话（输入框、回答 Agent 的提问、Bot 卡片里的表单、记忆对话、Mini App 发给 Agent 的话，照原来的策略由服务端在对话时审），举报，API Key、令牌、密码、地址、端口、邮箱、手机号、验证码和邀请码、定时规则、搜索框、插件和模型的配置表单，紧急联系人和监护人的称呼和手机号（不公开显示，只用来联系），密钥的「用途」，Bot 起草的邮件正文，桌宠导入的文件，内置形象，「移除照片，显示成员」。保存时没登录的先弹一张卡说为什么（`FishPocketGate.Reason`，Bot 和群聊的资料、名字、照片、其他内容各一句），点「登录」打开 Fish Pocket 登录页（`FishPocketPage`，登录完、要绑手机号的绑好后自己关），登录后再查，不登录存不了。弹出页里的提示要盖在弹出页上面，弹出页加 `.sheetNotices()`。新加用户能填的地方，按这条接上 `NameCheck.review`（自己显示原因）或 `NameCheck.approve`（没过时弹提示），`kind` 在 App 的 `NameCheck.Kind` 和服务端的名单里同时加，在 `ReviewScene` 里给它一个新的场景。只有明确回 `{"ok":false}` 才拦，别的回复、出错、3 秒超时都放行。一个账号短时间内要审的太多时，服务端回 `{"ok":false,"limited":true}` 而不是 429（429 会被放行，等于让故意把次数用完的人下一个直接不审），这不是对内容的结论：照片提示「操作太频繁，请稍后再试」，不记到本机；Mini App 图标接着等审核，下次再问；文字照没通过显示。查过的结果存在本机，但保存时每次都重新问服务端（服务端自己按内容缓存），服务端连不上时才用本机记下的结果：审核关着时放行过的内容，打开审核后再保存照样会被查。Agent 用 DS Bot 自己的工具（`create_bot`、`update_bot`、`create_group`、`update_group`）建 Bot 和群、改名字、文字和照片，不审、也不要求登录：Agent 写的东西在对话里已经审过（以前引擎里拦过一阵，已经整个拿掉，别加回来）。唯一的例外是 Agent 给 Mini App 画的图标（用户定的）：对话审核只看文字，SVG 里画的人像只是一串坐标，用户自己的 Key 聊天时对话本身也不审，而图标会显示在 Tab 栏这类 App 自己的界面上。网页版里改的也不管。国际版不查、不要求登录。
+- **大陆版用 Bot 要登录 Fish Pocket 账号，并知道年龄段**（`Wellbeing.accessGate`，界面在 `Wellbeing/BotAccessViews.swift`），这是大陆的相关政策要求的。普通会话不受影响，照旧不用登录；国际版没有这些。每多一步都会流失用户，所以只留法规要的、成年人只多「登录」这一步，以后别再往这条路上加步骤。界面上的说明一律写「按照相关政策」，不写具体是哪个办法（用户定的）。
+  - **只是注册，不换模型**：登录后 Bot 照旧用用户自己选的模型服务（自带 Key、DeepSeek 账号都行），登录只用来确认身份。要求绑手机号的账号（`phoneRequired`）绑好才算。
+  - **一张半透明的卡片盖在 Bot Tab 上**（`BotAccessCover`、`BotAccessCard`，两种 Tab 写法都套在 Bot 那一页外面）：列表、聊天照样看得见，点不动，点了卡片晃一下；不做成整页盖住，也不弹窗（用户定的）。左上角留着一块能点，抽屉和返回按钮照常用。卡片下面有「非中国大陆用户，请访问国际版」（`GlobalEditionNote`）。从快捷指令、小组件、抽屉、分享打开的 Bot 也是落到这一页，登录后卡片拿掉，原来要去的地方就在下面。Bot 聊天和群聊自己的 `WellbeingGate` 也认这一步，在 Bot Tab 里不重复画（环境值 `botAccessCovered`）；和 Bot 的语音通话在 `callRefusal` 里拒绝。卡片盖着时不算和 Bot 在一起的时间。
+  - **顺序**：没登录（卡上「登录」走 `FishPocketGate.signInPage`，登录后先读账号里存的资料）→ 年龄段不知道，或未满 18 还没开未成年人模式、没留监护人手机号（同一张卡片，点「继续」开 `BotProfileSheet`，不自己弹）→ 没读过的使用须知。答过年龄的成年人登录完就能用。新加通向 Bot 的入口，都要落在这几步后面。
+  - **后台的 Bot 也停**（`MinorChats`）：Bot 用不了时，连着的聊天软件用 `im-update` 暂停，Bot 和群聊开着的定时任务用 `schedule-pause` 暂停，记下是哪些，能用了再恢复；未成年人模式只停聊天软件，两个原因都没了才恢复。
+  - **年龄只分三档**：已满 18、14–17、未满 14（`WellbeingProfile.AgeGroup`），不问出生年份（用户嫌细）。新装时在首次打开的同意页点一下（那一页只有协议链接、年龄和按钮：规定只要求首次打开时提示看隐私政策，以前列的几条说明嫌乱，用户拿掉了，别加回来）；以前答过「满不满 18」的老用户直接沿用（`Settings.ageGroup`），不再问。设置 → 安全使用 → 年龄里能改，开着未成年人模式时要监护人密码。App Store 的年龄分级只在家长开了内容访问限制时才挡得住下载，所以 App 里自己也要问。
+  - **紧急联系人成年人选填，未成年人必填**：称呼加 11 位大陆手机号。成年人在使用须知里有一行能点进去填，设置 → 安全使用里能改、能删；未成年人写成「监护人或紧急联系人」，用 Bot 前要有，能改、不能删空。求助卡片上一键拨打它。
+  - **存到账号**（`WellbeingSync`）：年龄段、紧急联系人、未成年人模式的开关和每日时长上限存进 `GET/PUT /v1/me/wellbeing`，登录后以账号为准，换手机、重装后取回；监护人密码只在本机。未成年人模式只会这样被打开，不会被账号关掉：账号里开着而本机没开的，进 Bot 前请监护人在本机设置；本机开着的传上去；关只能是监护人在本机输密码关。联系人在别的手机上删掉的，这里也跟着删（`contactShared`）。没登录时改的只在本机，登录时账号里有的为准、没有的传上去。每天的 Bot 时长和通话时长按天报给 `POST /v1/me/usage`。
+  - **求助卡片出现时告诉账号**（`POST /v1/me/crisis`）：只报哪一类（想伤害自己、被骗）和时间，不带聊天内容；服务端决定要不要给紧急联系人发短信，发了卡片上写一句。
+  - **清空聊天记录**：Bot 资料页和群聊资料页各有一个，DS Bot 没有只清聊天、留下 Bot 的接口，所以确认页写明会连同 Bot（群聊）一起删除，走的就是删除那一套（`PermanentDeleteSheet`）。主 Bot 的「清空聊天记录」「删除这个 Bot」都能点。
+  - **主 Bot 怎么删**（`BotModel.deleteMainBot`）：DS Bot 要求团队至少有一个主 Bot、也不删主 Bot，所以先让位再删。还有别的主 Bot 就卸下它；没有，就由列表里第一个不是私有的 Bot 接任，确认页写明由谁接任；一个能接的都没有时，建一个占位的主 Bot（名字「默认 Bot（占位）」，id 记在 UserDefaults 的 `dsh.bot.standIn`），**App 里哪儿都不显示它**（`BotModel.bots` 里没有它）：删完列表就是空的，显示一行说明和「新建 Bot」，不能让人以为删不掉（用户定的）。用户再有了 Bot（App 里建的、网页版建的都算），它自动接任主 Bot，占位的连同会话删掉（`settleStandIn`，团队每次变化时跑，哪一步没做完下次接着做；删到一半失败、App 被杀也靠它还原）。不用 DS Bot 的「隐藏」：主 Bot 不能隐藏，隐藏的还会在列表下面计数。要读全部 Bot（含占位的）用 `allBots`，比如判断哪些会话属于团队。
+  - Debug 版用 `-dshBotSignedIn YES` 当成已登录，看登录之后的几步；`-dshOldAge YES` 当成只答过旧问题、没填联系人的老用户。
+- **申诉入口**在「设置 → 关于 → 投诉、举报和申诉」：发邮件到服务端给的投诉邮箱，手机上没有能发邮件的 App 时复制地址。未成年人模式的锁定页也指到这里。
 - **大陆版举报要登录**（`ContentReportButton`）：回复、Bot 私聊、群聊消息、图片、语音消息长按菜单里的「举报」，没登录时先走同一张卡和登录页，登录后接着打开举报页；`POST /v1/content-reports` 只带着账号发（`FishPocketAccount.sendSignedIn`），登录失效了报错，不匿名发。
 - **模型提供商显示中文名**（`Edition.providerName`，紧挨 `mainlandModelProviders`）：中国大陆厂商的服务在「模型」页的添加列表、提供商列表和编辑页、选模型列表的卡片、插件详情页里都显示中文名（简体、繁体写中文，别的语言写英文或品牌名），「模型」页的两张列表里 id 用灰色小字标在名字下面。不在表里的照旧显示 pi-ai 给的名字。国际版用同一张表。`mainlandModelProviders` 加了新的一家，这里同时补上它的中文名和译文。
 - **大陆版的「探索 → 其他」一直有一行「国际版」**（`GlobalEditionOffer.listed`），不看在哪个区的 App Store，打开 Fish Pocket Global 的 App Store 页面（`DSH_GLOBAL_APP_STORE_ID`，`Core/GlobalEditionOffer.swift`）；国际版没有这一行。Fish Pocket 登录页和绑定手机号页底部也有一行「非中国大陆用户，请访问国际版 Fish Pocket Global。」（`GlobalEditionNote`，两处同一个组件）。另有一张只弹一次的推荐页（`GlobalEditionSheet`，排在「新功能」后面），只给在中国大陆以外的 App Store 用大陆版的人（`Storefront`，不看设备地区），现在关着（`GlobalEditionOffer.announces`），打开后没看过的人弹一次。Debug 版用 `-dshStorefront USA` 当成在美国区，`-dshOpen globaledition` 直接打开推荐页。
@@ -194,6 +207,16 @@ Debug 构建共用一份编译缓存（`app/project.yml` 的 `configs: Debug`）
 
 改正文随时可以，但新增、删除、改名 skill 或改 description 会让每个老会话多带一整份 skill 目录，动之前先看「模型上下文」一节。所有自带 skill 的 frontmatter 都要能按 YAML 解析：description 里不加引号写了「: 」，DSH 会只记一行日志就把整个 skill 跳过，模型根本看不到它（`test/ios-environment.test.mjs` 会查）。
 
+## 正文排版：只在 `ReadingType` 里定
+
+对话正文（回复、用户的气泡、选中文字时换上的文字视图、「选择文本」页、分享图）的行距、段距、列表间距、标题留白都从 `Views/ReadingType.swift` 取，照 Agents Anywhere 的阅读效果定：行高是字号的 1.7 倍，段落之间空一个字，列表项之间空半个字。用户嫌原来挤，别改回去；要整体收紧或放松只调 `leading`。
+
+- **间距按字号算，取整到点**：不取整，双击选字时 `Text` 和换上来的文字视图落在不同像素上，个别行会抖一下。
+- 用户的气泡一律用 `.bubbleText()`，新加的气泡也用它，不另写字号、行距和内边距。
+- 时间线各行之间用 `rowSpacing`，`TimelineWindow.Place` 按同一个数算位置。
+- iOS 17 的行内代码没有灰底：那一代的 `Text` 会把行距也涂上，行距大了就成了一大块。
+- **特别高的一段不套 `TextRenderer`**（`ReadingType.isTall`，`setAsPicked` 前判断）：它画出来的是整块一张图，超过 16384 像素（手机上一段约 190 行、中间没有空行）系统就不画，整段是空白。普通 `Text` 没有这个限制。以后给正文加自定义绘制（`textRenderer`、`drawingGroup` 这类）同样先判断。
+
 ## 回复里的公式
 
 公式先用 SwiftMath 排（同步，`Views/MathFormula.swift`），它排不了的交给 KaTeX（`Views/MathKaTeX.swift`）：带中文的、`\xrightarrow`、公式中间的 `\boxed`、`\overset`、`\underbrace` 等等。网页版所有公式都用 KaTeX，所以原生用同一个版本，排出来和网页版一样。
@@ -203,11 +226,21 @@ Debug 构建共用一份编译缓存（`app/project.yml` 的 `configs: Debug`）
 - 公式图平时按文字颜色染色显示。带自己颜色的（`\color`、`\colorbox`，以及 KaTeX 标红的不支持命令）一律交给 KaTeX，按原色显示，深色模式另画一份；彩色底框里没指定颜色的字，按底色深浅选深色或浅色墨水。
 - KaTeX 的文件在 `Math/KaTeX`，由 `scripts/build-katex.sh` 生成并提交。**升级 `@deepseek-ai/dsh` 后看一眼网页版用的 KaTeX 版本**（`dsh-web-frontend/dist/assets/vendor-*.js` 里的 `"0.x.y"`），变了就改脚本里的版本重跑，更新 `THIRD_PARTY_NOTICES.md`，再用 `-dshOpen timeline` 看一遍样例里的公式，iOS 17 也看（字体没加载完时 iOS 17 会漏画字符）。
 
+## 一轮回复怎么折叠
+
+普通会话、子智能体会话和远程会话里，一轮结束后**只折叠步骤（思考、工具调用），智能体中间说的话留在外面**（用户定的，照 Agents Anywhere：那些话常常在说它做了什么、为什么，以前和步骤一起收起来，用户看不到）。分组规则在 `Models/TurnParts.swift`，画法在 `AssistantTurnView.parts`。
+
+- 两段话之间的步骤是一组。运行中都展开；结束后收成一行灰字，点开再看。只有一步的不套灰字行，直接是那一步。最后一组的灰字行写用时、已停止或处理失败。
+- 被停止、出错、插过话的一轮保持展开。收起后，步骤做出的图片和本机能力的卡片留在外面。
+- 思考始终是一行摘要，点开看全文。
+- Bot 私聊和群聊是另一套，不受这条影响：它们只显示 Bot 说的话。分享图也只放最后的回答。
+- 本地看效果：`-dshOpen agentturn` 在当前会话里跑一轮边说边做的（加 `-dshHold YES` 停在半路），`-dshOpen longtimeline -dshSays 40` 是每轮说四十段话的长会话。
+
 ## 消息列表的分段渲染
 
-普通会话、Bot 私聊和群聊共用 `ConversationView` 的 `TimelineList`。群聊一轮会展开成多条成员回复，一次画完 25 轮会卡住页面（#385）。`TimelineWindow` 只让 `VStack` 先画最新一段。保留 `VStack` 是为了用实际行高定位底部，`LazyVStack` 的估算曾让新回复下面露出大片空白。
+普通会话、Bot 私聊、群聊共用 `ConversationView` 的 `TimelineList`，远程会话和它的子智能体用 `RemoteRows`，分段是同一套（`TimelineViewport.swift`）。群聊一轮会展开成多条成员回复，一次画完 25 轮会卡住页面（#385）。`TimelineWindow` 只让 `VStack` 先画最新一段。保留 `VStack` 是为了用实际行高定位底部，`LazyVStack` 的估算曾让新回复下面露出大片空白。
 
-- 每段按 `TimelineWindow.part` 计，普通行算 1，群聊一轮算 4。记住第一条已画消息的 ID，收到新消息不丢上面的行，读入更早一页也不会一次画完整页。
+- 每段按 `TimelineWindow.part` 计，普通行算 1，群聊一轮算 4，智能体的一轮按它有几块（说的话、步骤组）算。一轮能说几十段话，所以一段可以从一轮的中间开始：`TimelineWindow.Start` 记着第一行和这一行前面还有几块没画。记住第一条已画消息的 ID，收到新消息不丢上面的行，读入更早一页也不会一次画完整页。
 - 离顶部还有两屏时，`LoadOlderTrigger` 等布局稳定后再确认位置，按需补上一段。群聊先读好这一段的成员回复，避免补上后又变高。短消息填不满一屏时继续补。
 - `TimelineViewport.addAbove` 在 UIKit 更新内容高度时补偿滚动位置，只补一次。反复补偿会打断惯性滚动，事后用 `scrollTo` 则会闪一下。iOS 17 靠 `LegacyBottomFollow` 判断用户是否还在底部，避免读历史回复时把页面拉回底部。
 - 「跳转到轮次」和上翻共用正在读取的历史页。先画到目标上方一段，等目标行进入列表再滚过去，避免落在顶部时又触发补行。
@@ -235,6 +268,7 @@ Agent 通过 `bash` 里的 `browser` 命令操作工作台浏览器（用法在 
 - 加一个浏览器能力：在 `BrowserCatalog` 里登记动作和参数，在 `BrowserAgent.perform` 里接上实现（多数写在 `BrowserAbilities.swift`）。引擎的 `tools.mjs` 和 `caps_browser.m` 都不用改。
 - 返回值里带 `image: {data, mediaType}` 的，引擎会自动存成附件给模型看；会出图的动作在清单里标 `image`，引擎先确认模型能看图再执行。
 - 注入网页的脚本（`scripts/page-controller/entry.js`）改了要跑 `scripts/build-page-controller.sh` 重新打包，产物 `PageController.js` 一起提交。
+- **`upload` 有两条路**（`BrowserAbilities.swift`，#705）：iOS 18.4 起由系统来要文件（`runOpenPanelWith`），App 直接给路径，不进内存、不限大小；更早的系统，以及系统没来要时（选文件夹的输入框等），分段送进网页拼起来，文件全占网页进程的内存，所以限 100 MB。`runOpenPanelWith` 不能写在 `BrowserPage` 上：代理一有这个方法，用户自己点上传时系统就不弹选择菜单了，所以只在 Agent 上传的那一刻换成 `UploadPanel`。
 - 新动作在聊天里的显示文字在 `ToolCards.swift` 的 `browserLine`，没写的会直接显示动作名。
 - 改完照「内置 skill」一节更新 `browser-cli` 和 ios-environment 两份 skill。
 
@@ -296,6 +330,60 @@ Agent 通过 `bash` 里的 `browser` 命令操作工作台浏览器（用法在 
 
 App 里打开的网页版是 DSH 官方的网页界面（`WebFallbackView`），界面上一律叫「DeepSeek 官方网页」（繁体「DeepSeek 官方網頁」，英文「DeepSeek Official Web UI」，日文「DeepSeek 公式 Web」，韩文「DeepSeek 공식 웹」，西班牙文「web oficial de DeepSeek」），表明它是 DeepSeek 官方的界面，不是我们做的：探索页和设置里的入口、小组件、快捷指令和 Siri 说法、提示文字都这样写。代码、文档和这份说明里仍叫网页版。别的网站的网页版（抖音、Agents Anywhere）不受这条影响。
 
+## 远程控制
+
+在手机上管电脑里的智能体，对接开源项目 Agents Anywhere 3（`app/DshIOS/Remote`，给用户看的说明在 `docs/remote-control.md`）。只支持 3：它和 2 的服务器、电脑端、登录都不通，扫到 2 的二维码、填了 2 的服务器地址时说清楚要升级。
+
+- **会话在电脑上，服务器只管账号和牵线。**会话列表、对话、文件、终端都直接问那台电脑（`RemoteLinks` 给每台电脑一条连接），电脑离线就读不到。手机上只存最近会话的标题、文件夹和时间（`RemoteShelf`），不存对话内容；改了存什么，同时改 `PRIVACY.md` 和官网隐私政策。
+- **三种连法**：经账号的服务器；同一个网络或 Tailscale 里直连（不用账号，一律端到端加密）；经一台直连的电脑转到它连着的另一台。后两种的电脑标在列表里。
+- **端到端加密的几条底线**：配对时两边显示 8 位安全码，由用户比对；配对过的电脑被说成不加密时停下来问用户，不悄悄降级（`RemoteDevice.encryptionOff`）；退出账号时删掉账号里电脑的配对密钥。直连二维码里的公钥可以当身份用，从地址上听来的公钥不行。
+- **传输用 MeshCall**（`native/meshcall`，`scripts/vendor-meshcall.sh` 从固定提交原样拷来，不手改），由 App 自己编成静态库。升级 Agents Anywhere 时看它换没换 MeshCall 的版本。
+- **协议里没见过的东西不能让页面坏掉**：不认识的消息、动作、请求照样显示，用它自己带的文字。智能体写的英文固定说法（权限模式、动作名）在 `RemoteSelection.modeNames`、`RemoteSessionAction.names` 里译成中文，按原文对，对不上的显示原文。
+- **服务器的回答只认它自己格式的**（带 `code`，`RemoteError.server`）：不带的 401、403、404 是中间的网关，或者它换了地址，当成服务器暂时不对、过会儿再试，不退出登录，也不把对方的英文原样显示出来。
+- **审批卡必须写明具体要做什么。**要运行的命令、要改的内容来自请求自带的工具调用（`RemoteRequest.subject`），子智能体的请求也一样，不能只显示「允许使用 Bash？」让用户盲批。
+- **只做精简的客户端**（用户 2026-12-26 定的）：已经做好的留着（安装智能体、模型服务、编排、云盘、共享、预览、Git 这些都在 App 里做，不要改成让用户去它的 App），它以后新出的功能不默认跟，先列给用户挑。升级 Agents Anywhere 后只必跟两样：协议变了、它修的问题我们也有。已经定了不做的：直接编辑文件（改文件交给智能体）、隐藏项目（在电脑上隐藏的项目，会话在这里照常列）、最后一条回复下面的「导出」按钮（菜单里有）、登录它自家的模型服务 Tokens Anywhere，以及推送（它的服务器只能推给它自己的 App）。
+- **做两遍结果就不一样的操作，断线后不重发**（`RemoteLinks.call` 的 `again: false`）：安装、更新、重启、登录智能体，添加自定义智能体，打开网页预览，新建终端。连接断在电脑做完、回话还没到的时候，重发会装两遍、开出两个，或者报「已经存在」。断了就去问电脑现在是什么样（`RemoteAgentDesk.reread`、`RemotePreviewDesk.start`），做成了照成功走，没做成才报错。以后新加会改动电脑的调用，先看它的服务里这个方法标没标 `idempotent`。
+- **谁能用什么看连法和归属**：预览、云盘、共享、账号里的模型服务经它的服务器，只给账号里的电脑（`RemoteDevice.link == .account`）；别人共享来的电脑（`owner != nil`）不能装智能体、改设置、改名、再共享、装编排。新加入口照这两条判断。
+- **`@` 引用的格式是它的**（`RemoteMentions.swift`）：发出去的正文里是 `@[名字](#r1)`，末尾一段 `<aa-refs>` 写明每个是什么、怎么用 `orches` 找到，它的几个客户端都这样读写，不能自己改。草稿里只是 `@名字`，显示时也还原成名字。`scripts/test-swift-units.sh` 的 `RemoteMentionsTests` 按字对，也查模型服务的摘要（`RemoteModelService.digest`）。
+- **大附件经云盘**（`RemoteAttachmentUpload`）：10 MB 以内直接发给电脑，以上先传云盘再让电脑取，取完删掉。加密的电脑用一次性密钥先加密，密钥只经加密连接告诉电脑，服务器不知道文件名和类型。
+- **自己的 API Key 给电脑上的智能体用时**，大陆版每次先弹 `RemoteServiceNotice`：和 `OwnServiceNotice` 同一个意思，但 Key 存在电脑或它的账号里、请求从电脑发，所以文字另写。新加这类入口同样接上。App 不预填、不推荐任何服务商，地址由用户自己填。
+- **它的匿名统计是电脑上那个程序发的**，默认开，App 里没有它的任何统计代码。用户定的：在用户自己的电脑上一律关掉，App 里不给开关、也打不开（`RemoteStore.quietStatistics`，电脑说它开着就再关一次）；别人共享来的电脑不动。
+- **电脑页照它的 App 排**（用户定的，`RemoteComputerPage`）：名字和状态在上，「概览、对话、终端、文件与 Git、预览、日志」几栏，智能体一行一个（开关、重启、更新、设置），项目一张卡片；连接、模型服务、共享、改名、移除在右上角的电脑设置里（`RemoteComputerSettingsPage`）。不要改回分组列表。只照它的排法，字号用我们自己的（`docs/design` 的「正文、列表 16，次要 13–14」）：电脑名 22 粗，栏目 15，智能体、项目、会话名 16，第二行、小标题和旁边的按钮 13；照搬它的 34、17 用户嫌大。绿点只给启用的智能体，停用的不亮。智能体的标志图取自它的 iOS 客户端（`Assets.xcassets/RemoteAgents`，`RemoteAgentMark`）。
+- **会话按项目归类照它的规则**（`RemoteProjectFolders`）：智能体的 worktree（`<仓库>/.<工具>/worktrees/<名字>`）算在仓库里，系统临时文件夹、它给无项目会话开的文件夹、智能体自己的默认文件夹不算项目（归「未分组」），用户置顶或手动加的除外。会话自己的文件夹不变，只是列在仓库下面。升级 Agents Anywhere 时对一遍它 `SidebarTree.swift` 的规则。
+- **远程会话也能按住说话**：和本机会话同一个 `HoldToTalk`，用「语音输入」里选的服务，松手就发。
+- **会话列表要经得起几百个工作区、几千条会话**（一台电脑上几百上千条会话是常事）。滚动本来就是滚到哪建哪行，卡在更新：
+  - **整个列表是一条平的行清单**（`DrawerView` 的 `Line`、`LineView`）：分组标题、会话、「展开其余」、时间段标题都是其中一行，每行固定画成一个视图，会话行只存「在哪个数组的第几条」。以前按分组嵌套、每行有时一个视图有时几个，系统为了数出行数，每次更新都要把所有行建一遍：300 个工作区时电脑上每冒出一条会话，主线程忙 0.26 秒。滑动操作、长按菜单、底色一律加在行的最外层（`listed`）。
+  - 关着的抽屉里那份长列表停在收起时的样子，拉开的那一刻才更新（`DrawerWake`）。
+  - 电脑推来的变化攒 50 毫秒更新一次，会话上千时攒 300 毫秒（`RemoteStore.reindexShortly`），用户自己的操作立即生效。
+  - 排序只比排序键（`RemoteStore.ordered`，本机的 `AppModel.inListOrder` 同样），不直接挪会话本身；按项目分组在重排时做一次（`RemoteStore.byProject`）；今天、本周的界线一次更新只算一遍；列表里的时间用 `DrawerView.relative`（文案查过就记下）；`RemoteTime.date` 先手读标准格式。电脑页「对话」这类长列表用 `LazyVStack`。
+  - 改这些地方时，按 300 个项目、3000 条会话量：Debug 启动参数 `-dshPerfList YES` 让会话列表自己滚到底再滚回来，把掉帧写进文档目录的 `perf.log`；要用带优化的编译，不带优化的数没有参考价值。
+- **「新会话」直接进新会话页，设备在页面上选**（用户定的，以前先弹菜单问在哪台设备上，嫌不方便）。连着电脑时标题下面多一个设备胶囊；选了电脑，同一页换成设备、智能体、项目、权限四个胶囊，模型在顶栏（`RemoteNewSessionPage`，和本机页共用 `NewSessionHero`）。写好的草稿和附件跟着换，第一条消息发出去时才在电脑上建会话。
+  - 记住上次的选择（`RemoteStarts`）：哪台设备，以及每台电脑各自的智能体和文件夹，下次「新会话」接着用。那台电脑离线、移除了就用本机，它回来再用它；权限、模型每次从智能体自己的设置开始，不记。链接、分享、分栏自动开的空白会话始终在本机。
+  - **聊天模式只在本机**（用户定的）：切到「聊天」后没有设备、工作区、模式这几个胶囊，会话建在本机。选了电脑的页面上也有「Agent / 聊天」开关，点「聊天」带着草稿换到本机的聊天页；点回「Agent」回到上次用 Agent 的那台设备。上次停在聊天，下次「新会话」就先开本机的聊天（`RemoteStarts.next`），记住的电脑不变。
+  - 它在会话 Tab 里占一个固定的选择 id（`RemoteNewSession.selection`），导航栈不动，发送后原地换成那条会话。以后拿 `selection` 当会话 id 用的地方，改用 `shownConversation`。
+- **会话标题前是智能体的标志**（`SessionMark`，照 AA）：列表里有电脑上的会话时每一行都有，本机的会话是 DSH 的；只有本机的会话时（没连电脑，或者连着的都离线、一条会话都没有）全是同一个标志，没有用，所以不显示（用户定的），标题直接从左边线开始。运行中、没看过、等你允许一律写在右边时间的位置，有没有标志都一样。
+- **会话列表里只有会话标题是黑字**（`DrawerView`，用户嫌以前分组名和会话一样大、一样黑，看着乱）：分组名（工作区、项目、设备、时间段）是 13 号半粗灰字，不带文件夹图标，上面留空（`groupLine`）；智能体标志、时间、电脑名都是淡灰的小字，电脑名不加底色（`MachineTag`）。分组名、标志、没有标志时的标题都从同一条左边线开始，不靠缩进分层次。标题 16 号，抽屉里和它上面几行一样是 15 号。往行里加东西也用淡灰小字，别再多一种黑字或底色。
+- **我们自己的统计**（`RemoteStats`，见「使用统计」）：新加远程控制的功能，用 `RemoteStats.record` / `ended` 记一下；从这里跳出 App 的地方（它的官网、下载页、App Store、仓库、登录页、智能体官网）一律走 `RemoteExit`，记成 `remote.out.<去处>`，带 `from`。智能体只记大家都有的那些的名字，用户自己加的记 `custom`；电脑名、服务器地址、会话和文件的任何信息都不能进去。
+- **登录、配对只做一遍**（`RemoteStore.once`）：iPhone Duo 会在弹出页刚出来时重建它，任务各跑一遍会把一次性口令用掉、互相取消。弹出页挂在 `RemoteControlPage` 外层不变的那一层，不挂在欢迎页或电脑列表上。
+- **调试**：模拟器没有相机，Debug 版用 `-dshOpen remote -dshRemoteScan '<二维码内容>'` 当成扫到了这个码。端到端测试在 Docker 里起它的服务器和一台电脑，不连用户真实的电脑。升级后要走一遍的：账号和直连两种连法、配对和取消配对、审批、提问、计划、插话和排队、待办、子智能体、终端、离线再上线，以及安装智能体（看进度）、换模型服务再恢复、编排安装、`@` 引用、网页预览（要给测试服务器配 HTTPS，私有预览的 Cookie 只在 HTTPS 下有效）、云盘、超过 10 MB 的附件（加密和不加密各一次）、共享和接受共享、附近的电脑。
+
+### 反过来：让电脑控制这台设备
+
+手机作为一台设备登记进用户的 Agents Anywhere 账号，电脑经它的服务器连过来，看和操作本机的会话。默认关，界面在远程控制页的一行里（`Remote/RemoteHost.swift`、`RemoteHostViews.swift`），引擎这边是插件 `engine/plugins/ios-phone-host`。
+
+- **它出什么事都不能影响 App 自己**（用户的硬要求：对方改协议、服务器挂掉，本机会话照常，连不上就连不上）。连接、加密、协议转换全在一个单独的 worker 线程里（`host.mjs`），插件本体只管开、关和看护（`supervisor.mjs`）：没打开时连 `host.mjs` 都不加载；线程抛错、退出就隔一阵重开，几次不行就停；心跳没回应（死循环）或内存超限，从外面结束它。它和引擎只走本机 HTTP 接口，和别的客户端一样，不碰引擎内部。以后加功能都放进这个线程，插件本体不解析对方发来的任何东西。
+- **协议或版本对不上就停下**，页面写「暂时连不上，可能要更新 App」，不反复重试、不弹窗，回到 App 或换了网络时再试一次（对方可能只是在换服务器）；网络和服务器的问题按退避重试。**只有它的服务器用自己的格式回 401（`code: unauthenticated`）才算账号不认这台手机了**，App 才忘掉密钥和配对过的电脑；403、404、别处回的 401 都不算，否则它换一次接口地址，所有人的配对都没了。`engine/test/phone-host.test.mjs` 把连不上、不回应、乱数据、版本变了、凭证失效、反复断开、线程被杀和卡死都造一遍，`phone-host-engine.test.mjs` 接上真的引擎走全流程。改了 `scripts/phone-host/src` 两个都要跑。
+- **`host.mjs` 不手改**：源码在 `scripts/phone-host/src`，跑 `scripts/build-phone-host.sh` 重新打包并提交（连同 `LICENSES`），版本都钉死，运行时不下载任何代码。协议转换用的是 dsh-agent-bridge 的一部分，它写死的中文在 `build.mjs` 里换成六种语言（`src/words.ts`）；升级后它多出没翻译的中文，打包会直接报错。
+- **只给配对过的电脑**（`src/gate.ts`）：配对要在手机上允许、两边核对安全码；不加密的连接、账号共享给的人、服务器自己发起的调用一律拒绝。移除一台电脑时，它正开着的立即断。
+- **能做什么有边界**：终端、写文件、日志、网页预览这几个服务不注册，电脑上对应的栏会显示加载失败（那是它自己的文字）；文件只能看，范围是智能体的主目录和用户加的工作区，隐藏的一律不给（`src/files.ts`）。远程消息用本机能力照现有的权限和写入策略走。
+- **只列用户自己的会话**，Bot 和群聊的不列（`src/team.ts`，App 把 `teamSessionIds` 发给它；Bot 插件还没就绪、分不清时先不给）；不在任何工作区里的放在电脑的「对话」一栏。没选文件夹的新会话放进 App 的默认工作区。
+- **两个版本都有**（用户定的，主要用户在大陆版），默认关。
+- **在电脑上显示成什么靠名字**：它的服务器只收 macOS、Linux、Windows 三种设备（它自己把浏览器登记成设备时填的也是 Linux），所以登记和上报都写 macOS，默认名字写明是 iPhone、iPad 还是 iPhone Duo（`RemoteIdentity.label`）。`platform` 写别的值整个连不上（网页端也按这三个值校验，试过）。机型另外写在两处：版本号是 `3.0.0+iPhone-Duo` 这样，我们自己的 App 靠它认出另一台手机、画手机图标（`RemoteDevice.isPhone`）；`arch` 填机型，它的「系统平台」一行显示成「macOS · iPhone」。升级时看它有没有加手机这一类，加了就换上。
+- **发送方式**：从电脑发来的消息，requestId 里是 `remote`（`PromptRequest`、`input-marks.mjs` 两边都认），不给模型加任何工具、skill 或提示。
+- **在线时算进后台保活**（`BackgroundWork`），「活动」页状态卡里有一个胶囊；连着但没人配对也算，因为配对请求也要 App 醒着才收得到。
+- **未成年人模式**：打开要监护人密码；先打开、后进未成年人模式的自动暂停，要再输一次；时长用完和夜间跟 App 里的会话一起断开（`resting`）。
+- **升级 DSH、Agents Anywhere 或 dsh-agent-bridge 后**：重新打包，两份测试跑过，再用测试服务器的网页端对着模拟器走一遍：配对、列表、发消息、打断、审批、提问、计划、新建会话、重启 App 后自动接回、移除电脑。DSH 改了 `/api` 的形状，先看 `src/engine-client.ts`、`src/mirror.ts`。
+
 ## 手表 App
 
 手表 App 内嵌在 iPhone App 里一起安装，引擎不在手表上。手机通过 WatchConnectivity 把会话状态发给手表，手表只负责显示、震动提醒，以及把「允许 / 拒绝」发回手机。
@@ -354,14 +442,15 @@ App 的链接前缀是 `fishpocket://`（`DSH_URL_SCHEME`）。早先用的 `dsh
 
 换模型的地方都用同一个列表（`ModelSearchList`）：新会话顶栏的模型名（`ModelPicker`）、聊过之后标题菜单的第一项「模型」（`SessionTitleMenu`）、「＋」面板的「模型」页、「模型设置 → 默认模型 → 会话」，以及 Bot：资料页的「模型」一行和 Bot 聊天右上角菜单的「模型」（`CatalogModelPage`，存进 Bot 的 `model`、`effort`，引用写成 `连接方式/模型`）。搜索框，下面每种连接方式一张卡片，Fish Pocket 排第一。用户反复改过，下面这些是定下来的，别改回去：
 
-- **选模型和选推理档位是一步**：点有档位的模型，档位以胶囊排在这一行下面，点档位就一起选好并关掉；当前模型的档位默认展开。试过把档位做成顶栏旁边单独的胶囊、做成标题菜单里和「模型」并列的一行，用户都不要。Bot 也一样，不再单独有「思考强度」页。
+- **点模型就立即切换，不用再点档位**：对勾马上移到这个模型，用它的默认档位，档位以胶囊在这一行下面展开。档位只在正在用的模型下面显示，所以黑色胶囊一定是正在生效的档位。以前点有档位的模型只是展开档位，默认档位还标成黑色，用户以为已经切换了，其实没有。切换后列表留着，方便接着改档位；只有点了档位才自己关，点模型（包括没有档位的、正在用的）都不关，要用户自己关。保存失败时对勾退回原来的模型，并弹提示。
+  - 档位留在这张列表里。试过把它做成顶栏旁边单独的胶囊、做成标题菜单里和「模型」并列的一行，用户都不要。Bot 也一样，不再单独有「思考强度」页。
 - **卡片朴素**：只有连接方式的名字和模型行，不放图标、按连接方式筛选的胶囊、「添加连接方式」入口。Fish Pocket 和别的卡片结构一样，没登录时卡里是一行普通黑字的「登录 Fish Pocket ›」，不加描边、大按钮、红字；唯一的强调色是选中它的模型时的对勾。
 - **Fish Pocket 的模型由服务端下发**（`engine/plugins/fish-pocket`）：引擎读服务的 `GET /v1/models`，每个模型自带名称、上下文、输出上限、能不能看图、思考档位和请求写法（`compat`，不写就是 DeepSeek 的写法）；没写上下文的条目（生图模型）不是对话模型，跳过。服务按 `x-client-bundle` 给两个版本各自的模型，加模型、换模型都不用发版。列表存在 `$DSH_IOS_DATA/fish-pocket-models.json`，下次启动先用它，从没读到过时用内置的 `deepseek-flash`；目录被读到时，上次读满一小时（读失败后五分钟）或者运行时密钥换了就重读，请求了不认识的模型先重读一次（一分钟最多一次）。读到新列表发 `llm/models-updated`，模型列表和 Bot 的模型页跟着刷新。
 - **Fish Pocket 线路的多图缓存**（`engine/plugins/fish-pocket/image-budget.mjs`）。请求里图片的 Base64 合计超过 20 MiB 时，尽量一次退到 15 MiB 以内，避免每发一张图就改写一遍历史前缀。只从已结束的轮次里额外卸载，超硬上限必须卸载的数量仍由 pi-ai 决定。DSH 用 `image/offload` 记录，之后同一会话里换线路也会沿用占位文字，原附件还在。升级 pi-ai 后，检查它是否已支持按字节批量卸载，用连续发图的真实请求对比模型返回的缓存命中量。
 - **对话请求标出哪些是用户自己发的**（`engine/plugins/fish-pocket/input-marks.mjs`）：`fish-pocket` 线路的每个对话请求带请求头 `x-fish-input`，说明最新这几条消息里哪几段文字、哪几张图、哪几个文件是用户这一轮自己发的，以及怎么发的（打字、按住说话、通话、App 代发、回答 Agent 的提问、定时任务、聊天软件、Bot API）。请求头里只有位置和摘要，没有原文；消息本身不改，前缀缓存不受影响。格式写在那个文件开头。
   - 发送方式由 App 写进每条消息的 requestId：`fp:<会话类型>:<发送方式>:<各附件来源，逗号分隔>:<uuid>`（`Models/PromptRequest.swift`），引擎从消息的 `source.rpcId` 读回来。**以后新加发消息的入口，requestId 一律用 `PromptRequest.id` 生成**，新的附件入口给 `addImage` / `addFiles` 传 `origin`，不要再直接用 UUID。
   - 引擎靠 DSH 和 DS Bot 的提示格式认出回答、定时任务、群聊里用户的那几行、新 Bot 的第一句话。**升级 DSH 或 DS Bot 后**，对着新版看一遍这些格式（`[SCHEDULE REMINDER]`、`ask_user_question` 的结果、群聊成员提示里的 `This round so far`、Bot 创建时的开场提示）有没有变，变了就改 `input-marks.mjs` 和 `engine/test/input-marks.test.mjs`；pi-ai 改了发给模型的消息怎么排（系统提醒、工具结果、空回复），对一遍 `requestMessages`。
-- **Fish Pocket 的模型行下写价格**：一行小字「每百万 Token：输入 X · 输出 Y 积分」，按业界报价的写法。数来自 `/v1/products` 的 `rates[].creditsPerMillion`（服务端按标价算、向上取整），列表打开时读一次（`FishPocketAccount.loadRates`），服务端没给就不显示。只写输入和输出，不加缓存命中等别的项，带对勾的行也要一行放得下。服务端给了 `percentOfOfficial`（比模型厂商官价便宜时才有，1～99）时，模型名旁边多一个「官价的 X%」胶囊，App 不自己算。
+- **Fish Pocket 的模型行下写价格**：一行小字「每百万 Token：输入 X · 输出 Y 积分」，按业界报价的写法。数来自 `/v1/products` 的 `rates[].creditsPerMillion`（服务端按标价算、向上取整），列表打开时读一次（`FishPocketAccount.loadRates`），服务端没给就不显示。只写输入和输出，不加缓存命中等别的项，带对勾的行也要一行放得下。服务端给了 `percentOfOfficial`（比模型厂商官价便宜时才有，1～99）时，模型名旁边多一个「原价的 X%」胶囊，App 不自己算。写「原价」，不写「官价」「官方价」，别的语言同样不带「官方」。
 - **默认模型**：在会话里换模型，引擎会顺手存成新会话的默认（`session/selectModel`，和网页版一样）。「模型设置」里另有「默认模型」一组（会话、Bot），不要做成任由输入的文本框（`agent-default-model` 的 schema 是三个字符串，网页版本身不生成这个表单，「全部设置」里也不列它）。
 - **新会话顶栏的默认模型等它停稳才换**（`ModelCatalog`，#452）：DS Bot 每次把自己的会话切到 Bot 的模型，DSH 都会顺手把它存成默认，DS Bot 零点几秒后再改回，引擎一重启群里每个成员各来一次。别的地方改的默认，要等目录事件停下 0.8 秒、再读一次还是它才显示；App 自己改的（`SessionModel.applyModel`、`SettingsMirror` 写 `agent-default-model`）立即显示。以后新加改默认模型、又不经过 `SettingsMirror` 的入口，自己调 `ModelCatalog.shared.adoptDefault`（登录 DeepSeek 账号后的 `session/initializeDefaultModel` 没接，等它停稳，约晚 1 秒）。
 
@@ -380,16 +469,23 @@ Bot 功能的后台是内置的 ds-bot 插件，版本锁定在 `engine/plugins/
 
 ## Fish Pocket 账号的订阅和积分明细
 
-Fish Pocket 账号除了积分包，还卖自动续期订阅（`Models/FishPocketAccount.swift`、`Views/FishPocketViews.swift`）：只有按月付的档位（Go、Plus），放在同一个订阅组里，Plus 等级高于 Go，换档由 App Store 处理（升级立即生效，降级从下次续费开始）。卖什么、多少积分、什么价都由服务端定：订阅商品来自 `/v1/products` 的 `subscriptions`（`interval` 不是 `month` 的不显示），没有这个字段时购买页和以前一样只有积分包；价格只显示 App Store 给的 `displayPrice`，档位名用 App Store 商品的显示名称，没有时按 `productCode` 的前缀（`go_monthly` → Go），代码和文案里不写死价格。
+Fish Pocket 账号除了积分包，还卖自动续期订阅（`Models/FishPocketAccount.swift`、`Views/FishPocketViews.swift`）：Go、Plus 两档，各有按月付和按年付两个商品，放在同一个订阅组里，Plus 等级高于 Go，同一档的按月、按年是同一级，换档由 App Store 处理（升级立即生效，降级、换按月按年从下次续费开始）。按年付的积分也是按月发、当月有效。卖什么、多少积分、什么价都由服务端定：订阅商品来自 `/v1/products` 的 `subscriptions`（`interval` 只认 `month`、`year`，别的不显示），没有这个字段时购买页和以前一样只有积分包；价格只显示 App Store 给的 `displayPrice`，档位名用 App Store 商品的显示名称，没有时按 `productCode` 的前缀（`go_monthly` → Go），代码和文案里不写死价格。
 
 - **没登录时只有登录页**（`FishPocketPage` 没登录的样子）：图标、标题、一句话说明，底部是登录方式和（大陆版的）「我已阅读并同意」勾选，国际版换成隐私政策和用户协议的链接。不列积分、积分包、订阅、价格和「积分能用来」，免得把还没登录的人吓走。各处的登录入口（模型列表的「登录 Fish Pocket ›」、设置、首次使用、积分用完的 `FishPocketPage(topUp:)`）都落到这一页，登录后原地换成账号页或购买页。
-- **购买页的顺序**：订阅在最上面，积分包在它下面；进来时默认选中最便宜的订阅（Go），没有订阅在卖时选第一个积分包。订阅和积分包都不带角标。
-- **审核要求写在购买处**：订阅的名字、周期、价格写在每个档位和底部按钮上，按钮下面注明每月自动续费、可在 App Store 取消。订阅说明（自动续费、怎么取消）和「恢复购买 · 隐私政策 · 用户协议（EULA，用 Apple 的标准协议）」放在整页最底部（积分包、规则和账号卡片之后），完整显示，不要挪走或折叠。「恢复购买」在页底和账号卡片里各有一个。
+- **购买页的顺序**：订阅在最上面，积分包在它下面；进来时默认选中最贵的订阅（有按年的就是按年的 Plus），没有订阅在卖时选第一个积分包。两种周期都在卖时，标题右边有「按月」「按年 · 省 X%」两个胶囊，X 按 App Store 的价格现算（各档里省得最少的那个，向下取整）；只卖一种周期时没有胶囊。同一周期里贵的排前面，带「推荐」。每一档都标「每积分比积分包便宜 X%」，和在卖的积分包里单价最低的那个比，按 App Store 的价格现算、向下取整，不便宜就不标；写「每积分」是因为订阅的积分当月作废，没用完就不一定省钱。标识只写属实的话，不写「最多用户选择」：要写先查后端各档的订阅人数。按年的档位上，实际扣的年价最醒目，折合每月的价格用小字（App Store 审核要求）。
+- **审核要求写在购买处**：订阅的名字、周期、价格写在每个档位和底部按钮上，按钮下面注明每月（每年）自动续费、可在 App Store 取消，按年的还注明积分按月发放。订阅说明（自动续费、怎么取消）和「恢复购买 · 隐私政策 · 用户协议（EULA，用 Apple 的标准协议）」放在整页最底部（积分包、规则和账号卡片之后），完整显示，不要挪走或折叠。「恢复购买」在页底和账号卡片里各有一个。
 - **购买带 `appAccountToken`**（`/v1/me` 给的，按账号生成），服务端靠它认出还没兑换过的订阅属于谁。兑换和积分包走同一个接口，`Transaction.updates` 里的续期也照此兑换；服务端回 409 表示订阅属于别的账号，直接 finish，不再每次启动重试。
 - **已有订阅时不再列出订阅商品**，只显示当前档位、每月额度、下次续费或到期时间和「管理订阅」（系统的 `manageSubscriptionsSheet`），换档、取消都在 App Store 的页面里做。
 - **「积分能用来」里对话那一行跟着服务端的模型走**（`FishPocketUses`，数据是 `/v1/products` 的 `rates`，服务端按版本给）：一个模型写它的名字和 1 积分约多少 Token；几个模型时只写个数和前两个名字，突出能随时切换，不逐个列模型和换算。购买页要简洁，以后加模型也不要在这里展开。
 - **积分明细按类型显示**：`/v1/usage` 每天和月合计带 `breakdown`（对话、生图、语音识别、语音合成）时，多出「对话 · 语音 · 生图 积分」和张数、分钟、字数两行，只有对话的日子和老服务端照旧只显示 Token 那行。解析在 `Models/FishPocketBilling.swift`，`scripts/test-swift-units.sh` 会测。
+- **退款处理中写在积分明细里**：用户向 Apple 申请退款、还没有结果时，那笔购买剩下的积分暂停使用，也不算进余额。`/v1/credit-history` 里那一笔带 `refundPending`，第一页的 `held` 是暂停的积分数：页面顶部（「用量」「充值」两个标签都有）出一张说明，「充值」里那一笔的「已到账」换成「退款处理中」。没有这两个字段时和以前一样。所以打开页面时不管停在哪个标签，都读一次充值记录。
 - **一键全部使用 Fish Pocket**（`Models/FishPocketEverywhere.swift`）：把新会话的默认模型（`agent-default-model`）、新 Bot 的默认模型（改回跟随会话）、语音输入、朗读和语音消息、语音通话的接入方式、生图一次改成 Fish Pocket。只改全局默认，会话和 Bot 自己选过的模型、声音不动；要用户点了、确认了才改，不在登录、购买后自动改，也不弹窗问。入口留在登录、购买会经过的页面上，登录后、还没全部切换时才出现：模型设置「Fish Pocket 账号」那一行下面；Fish Pocket 账号页余额下面（各处的登录最后都落在这一页）；积分用完时打开的购买页（`FishPocketPage(topUp:)`）在积分包下面，先买再切。以后新加能用 Fish Pocket 积分的功能，把它的全局默认也加进 `apply` 和 `applied`。
+- **自带 DeepSeek Key 没余额时当场说**（`Models/DeepSeekKeyBalance.swift`、`Views/KeyBalanceNotice.swift`）：新注册的 DeepSeek 开放平台账号是 0 元，用户粘贴 Key 后第一句话就报「额度已用尽」，很多人以为 App 坏了。所以三个保存 DeepSeek Key 的地方（首次使用的「添加 DeepSeek API Key 开始使用」、模型设置的 DeepSeek API Key、「模型」页 DeepSeek 线路的编辑页）存完后用这个 Key 向 DeepSeek 的 `GET /user/balance` 查一次：没余额弹卡片（去 DeepSeek 充值、能买积分的 App Store 版另有「用 Fish Pocket 积分」、以后再说），DeepSeek 不认（401）就说 Key 无效（首次使用页写在输入框下面、留着页面让人重贴），查不到就什么都不说。Key 照样存，不拦。接口地址不是 DeepSeek 官方的（中转站）不查。Debug 版 `-dshKeyBalance empty|invalid|funded` 当成 DeepSeek 这样回答，`-dshOpen keybalance` 不存 Key 直接看卡片，`-dshOpen officialkey` 打开首次使用的填 Key 页。
+- **额度用完时改用 Fish Pocket，Bot 改的是 Bot 自己的模型**（`QuotaNotice`、`FishPocketSwitch`、群聊的 `RoomQuotaAction`）：Bot 私聊里的「改用 Fish Pocket 发送」用 `update-bot` 改 Bot 的 `model`，DS Bot 再把它放到这个 Bot 的每一段私聊和它在各群里的位置上。不要改回 `session/selectModel` 只改这段会话：Bot 资料页上还是旧模型，下一段又切回去，引擎还会把它存成新会话的默认。群聊里成员因额度停下时，那一行下面有同样的入口，改完在群里再说一句它就接着回。
+- **生图、通话、语音输入用不了时，同样给 Fish Pocket 的入口**（`FishPocketSwitch`，只在能买积分的 App Store 版）：都是用户点了才换，有余额就换过去接着来，没登录或没余额只打开登录页、购买页，什么都不改。
+  - 生图失败的卡片（`ImageGenFailureCard`）：自己的服务没 Key、没余额、连不上时给「用 Fish Pocket 生图」，已经在用 Fish Pocket 的给「充值」「绑定手机号」。没通过内容审核的只说原因，不给换线路的按钮。只有对话里最后一次生图给按钮，更早的是记录。
+  - 自己的火山 Key 打不了电话（`VoiceCall.Remedy.fishPocket`）：换过去并重拨。选着自定义音色时不给，它只能走自己的 Key。火山的接入方式是通话、语音输入、朗读共用的，所以按钮旁写明会一起改。
+  - 按住说话（`VoiceInputNotice`）：要用户先处理的（没 Key、Key 无效、没余额、没绑手机号）弹底部卡片，过一会儿自己会好的（繁忙、断网）仍是一行提示。
 - **本地试购买**：`app/StoreKit/FishPocket.storekit` 有积分包和 Go、Plus 两个占位订阅，Xcode 里选 `DshIOS StoreKit` scheme 运行就用它，不用沙盒账号。这样买到的交易不是 App Store 签的，服务端会拒（App 照常 finish），所以只用来看界面和流程；正式价格、商品以 App Store Connect 和服务端为准，占位价改了不用同步到这里。
 
 ## 生图：内置 dsh-image-gen
@@ -410,7 +506,8 @@ DSH 只有归档，没有删除；DS Bot 删 Bot、删群聊时也只是把会�
 - **只用它的接口**：`POST /api/dsh-session-delete-api/apply`，先 `delete`（会话连同子智能体移进它的回收站），紧接着 `purge`（删掉会话目录、投影缓存、归档标记、工作区里的记录和别的会话没用到的图片）；`purge` 失败的用 `restore` 放回去，不留在回收站里。网页版里的删除入口和回收站是它自己的界面，原生不做回收站。
 - **入口**：会话列表里长按一条会话、点开会话后点标题，菜单里「归档会话」旁边的「删除会话」（还没归档的会话，运行中的是灰的；确认页由 `ShellDialogs` 弹，删掉的会话正开着时回到列表，`AppModel.deleted`）；「设置 → 已归档会话」每一行左滑和长按菜单里的「永久删除」，右上角「⋯ → 全部永久删除」；Bot 资料页的「删除这个 Bot」、群聊资料页的「删除群聊」在 DS Bot 删完后，把它刚归档的会话也永久删除（`BotModel.deleteBot`、`deleteRoom`，删前删后各读一次 `engine-archived-list`，多出来的就是；群成员的会话 DS Bot 不等归档完就返回，所以再读几次，删不掉的提示去已归档会话里删）。电脑上的会话不删。
 - **删什么由 App 定，插件给什么删什么**：只删用户自己的会话。Bot、群聊和它们较早的段不在已归档会话里删（DS Bot 的 `engine-archived-list` 不列的就不是用户的）；「删除会话」只删会话列表里列着的（`SessionDeletion.ownListed`，和列表一样按 `teamSessionIds` 排除 Bot 的会话）；Bot 插件没开或没装时按 `KnownTeam` 排除，还在启动时一个都不删。运行中的不删，插件自己也拒绝（`sessiondelete/live`）。
-- **永久删除的入口都先弹 App 自己的确认页**（`Views/PermanentDeleteSheet.swift`，会话菜单里的「删除会话」、已归档会话的单条「永久删除」和「全部永久删除」、删 Bot、删群聊）：先写这次删掉什么，再是一块醒目的警示框（`SessionDeletion.warning`，警示图标加删除用的红色，深浅色都自己指定，第一句加粗），最后是「永久删除」「取消」。不用系统弹窗：弹窗里警示只是一行灰色小字。警示框的文字是用户审定的，一字不改：DSH 和 DS Bot 官方都不支持永久删除，由内置的第三方插件和 App 自己的代码完成，可能造成数据错误或冲突，升级后可能不兼容。界面上只写这些副作用，不写「不保证成功」「可能删不干净」这类否定功能本身的话；没删到的地方（见下面「记忆不删」「已知缺口」）只写在这份说明里。确认后等确认页完全收起再开始删（`onDismiss`）：删 Bot、删群聊的页面本身是弹出页，删完会关掉，iOS 17、18 上上面那层还在收起时关下面那层会关不掉。别的删除（Bot 的单条记忆、定时任务、Mini App 等）走官方接口或删的是 App 自己的数据，不用这个确认页。
+- **永久删除的入口都先弹 App 自己的确认页**（`Views/PermanentDeleteSheet.swift`，会话菜单里的「删除会话」、已归档会话的单条「永久删除」和「全部永久删除」、删 Bot、删群聊）：先写这次删掉什么，再是一块醒目的警示框（`SessionDeletion.warning`，警示图标加删除用的红色，深浅色都自己指定，第一句加粗），最后是「永久删除」「取消」。不用系统弹窗：弹窗里警示只是一行灰色小字。警示框的文字是用户审定的，一字不改：DSH 和 DS Bot 官方都不支持永久删除，由内置的第三方插件和 App 自己的代码完成，可能造成数据错误或冲突，升级后可能不兼容。界面上只写这些副作用，不写「不保证成功」「可能删不干净」这类否定功能本身的话；没删到的地方（见下面「记忆不删」「已知缺口」）只写在这份说明里。DS Bot 从不删主 Bot，App 先换掉主 Bot 再删，所以删除、清空主 Bot 时框里再加一句（`risk`）。确认后等确认页完全收起再开始删（`onDismiss`）：删 Bot、删群聊的页面本身是弹出页，删完会关掉，iOS 17、18 上上面那层还在收起时关下面那层会关不掉。别的删除（Bot 的单条记忆、定时任务、Mini App 等）走官方接口或删的是 App 自己的数据，不用这个确认页。
+- **DSH、DS Bot 原生不支持、由我们自己实现的功能，都要有风险提示和确认**（用户定的，不只是删除）：动手前先说清会发生什么、官方不支持、可能有什么副作用，用户点了确认才做。以后新加这类功能，用 `PermanentDeleteSheet` 这样的确认页，不直接执行。
 - **Agent 删不了会话**：它不给模型注册工具、skill 或提示，所以对老会话的缓存没有影响。`engine/test/session-delete.test.mjs` 记下了它注册的全部内容，一变就报错：先看新加了什么，有给模型的就在 `ios.patch.yml` 里关掉。
 - **升级 DSH 前先看它支不支持新版本**（它的 `engines.dsh` 现在是 `<0.3.0-0`）。升级 DSH、DS Bot 或它之后，在模拟器上删一个带子智能体和图片的会话、删一个有记忆的 Bot、删一个群聊，重启引擎后看会话列表、搜索、已归档、Bot 和群聊都正常，`sessions/` 和它的回收站里没有残留，记忆和 DS Bot 自己删时一样挪进了 `bot/memory/archive/`。
 - **记忆不删，照 DS Bot 自己的做法归档**：删 Bot、删群聊时，DS Bot 把记忆目录挪进 `memory/archive/`（Bot 是 `<id>-<时间>`，群是 `group-<id>-<时间>`），所有 Bot 共用的改动日志 `memory/journal.jsonl` 里也还留着这些记忆的历史，App 都不动。原因：要永久删除的是聊天记录；记忆在 Bot 和群聊的记忆页里可以一条条删（走 DS Bot 的接口）；DS Bot 没有永久删除记忆的接口，直接删、改它的内部文件没有官方支持，DS Bot 升级后容易出错。所以确认页上聊天记录写「永久删除」，记忆和定时任务写「移除」。
@@ -481,11 +578,11 @@ AI 可以像微信那样回一条语音：对话里是一个语音气泡，点�
 
 iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是 `sidebarAdaptable`（`MainView.tabLayout`）：「Bot · 会话 · 活动 · 探索」四个 Tab（Bot 排第一是用户定的；新装的 App 打开在 Bot，之后打开回到上次所在的 Bot 或会话页；用户固定了一个 Mini App 时，它排在最后成为第五个，见 Mini Apps 一节），模型设置、设置和 Mini Apps 都是探索页的一页：模型设置和 Mini Apps 从页面最上面的「通用」「创作」两组进入（`ModelSettingsPage`、`MiniAppsPage`），设置从探索页右上角的齿轮进入（`SettingsView`，只有这一个入口，不再有弹出页版），窄屏在底部，宽屏由系统放到顶部或换成侧边栏，Duo 展开时是右侧的竖条。宽窄切换（Duo 开合、iPad 拖窗口）不换布局，Tab 保持不变。iOS 17 的 iPhone 和 iPad 用同样四个 Tab，只是换成旧写法（`TabView` 加 `.tabItem`，`MainView.bottomTabLayout`），Tab 栏始终在底部，页面和行为与 iOS 18 起的一致：iPad 宽的时候会话和 Bot 是列表加内容并排，窄窗口（侧拉、分屏）是列表推入页面。iOS 17 的 iPad 以前另有一套常驻侧边栏加窄窗口抽屉的布局，2026-12-11 起也换成底部 Tab、旧布局的代码删掉了（用户定的：各设备一套布局，代码简单；底部 Tab 本来就是 iPadOS 17 上的标准样子）。不要再给某个系统版本或设备单做一套首页布局。iPhone Duo 只有 iOS 27，不涉及旧版本。
 
-- **iPhone 的 Tab 上还有一个左侧抽屉**（`MainView.drawerShell`，`tabDrawerOn`）：在 iPhone（含 iOS 17）和合着的 iPhone Duo 上有（Duo 的外屏就是一台手机，一展开抽屉就收起、不再出现）。展开的 Duo 和 iPad（全屏、窄窗口都是）暂时没有，保持原来的 Tab 设计：iPad 上会话 Tab 本身有列表栏，Tab 栏还能展开成系统侧边栏，再加抽屉层次太多；以后要给它们加，优先考虑往系统侧边栏里放入口。抽屉里就是 `DrawerView` 的 `sidebar` 样式，点一行切到对应的 Tab 或打开对应的页面，抽屉随之关上。抽屉里不列活动、模型设置、桌宠、插件、网页版、快捷指令、远程控制（用户定的）：它们在 Tab 或探索页里随手就到；也没有单独的「Bot」一行：「会话」上面直接列最近活跃的 5 个 Bot 或群聊（`botRows`），点了在 Bot Tab 里打开。Mini Apps 也这样列：只列用户自己做的（示例不列），按创建时间最近的 3 个，下面一行「全部 Mini Apps」进整页；一个都没做过时只有原来那一行「Mini Apps」（`miniAppRows`）；侧边栏「Mini Apps」那一行和探索页上写的个数都只算用户自己做的，不算示例（`MiniAppStore.mine`）；固定的 Mini App 在 Tab 栏上，抽屉里不另列。抽屉里从上到下是连接器、操控手机、Mini Apps、Bot，然后是会话。抽屉左下角的按钮点了弹出「模型设置」（弹出页，和抽屉里的连接器一样盖在抽屉上，不推入子页面），完整的设置走探索页右上角的齿轮。
+- **iPhone 的 Tab 上还有一个左侧抽屉**（`MainView.drawerShell`，`tabDrawerOn`）：在 iPhone（含 iOS 17）和合着的 iPhone Duo 上有（Duo 的外屏就是一台手机，一展开抽屉就收起、不再出现）。展开的 Duo 和 iPad（全屏、窄窗口都是）暂时没有，保持原来的 Tab 设计：iPad 上会话 Tab 本身有列表栏，Tab 栏还能展开成系统侧边栏，再加抽屉层次太多；以后要给它们加，优先考虑往系统侧边栏里放入口。抽屉里就是 `DrawerView` 的 `sidebar` 样式，点一行切到对应的 Tab 或打开对应的页面，抽屉随之关上。抽屉里不列活动、模型设置、桌宠、插件、网页版、快捷指令、远程控制（用户定的）：它们在 Tab 或探索页里随手就到；抽屉里分四个区（用户定的），区和区之间一条细线：连接器和操控手机（不带标题）、Mini Apps、Bot、会话（后三个带标题，`zoneHeader`，15 号半粗深色，比会话下面的分组名重一级）。Mini Apps 只列用户自己做的（示例不列），新做的在前；Bot 区是 Bot 和群聊混在一起，最近活跃的在前，点了在 Bot Tab 里打开。这两个区默认各列 5 个，多了在下面出一行「查看全部」，点了原地展开、再点「收起」，不跳到别的页面（`zoneMoreRow`）。一个 Mini App 都没做过时，那个区只有一行「小工具和小游戏」，进 Mini Apps 整页（示例在那里）；没有 Bot 可列时 Bot 区整个不出现。探索页上写的 Mini App 个数只算用户自己做的，不算示例（`MiniAppStore.mine`）。抽屉左下角的按钮点了弹出「模型设置」（弹出页，和抽屉里的连接器一样盖在抽屉上，不推入子页面），完整的设置走探索页右上角的齿轮。
   - 打开有两种：每个 Tab 根页面左上角的抽屉按钮（`TabDrawerButton`，从环境值 `tabDrawer` 读，没有抽屉的布局里它是 nil，按钮不出现；固定的 Mini App 那个 Tab 由 `MiniAppScreen` 自己放，全屏打开时那个位置是图钉）；或者从屏幕左边缘往右滑（`DrawerEdgePan`）。Tab 里推入了下一级页面（会话、Bot 聊天、探索的下级页）时，左边缘右滑是系统的返回，不开抽屉（`DrawerEdgePan.pagePushed` 看当前 Tab 在 UIKit 里的导航栈有没有推入页面），回到根页面再滑才开。
   - 页面连同 Tab 栏被抽屉推开，不是盖在上面；合着的 Duo 例外，抽屉盖在页面上：它的 Tab 栏在屏幕右侧系统留的那一列里，按屏幕边缘摆放，页面推开时它不动，页面会钻到它下面；抽屉右边有一条细线，深色模式下和变暗的页面分得开。
   - **跟手时只动位置**（`DrawerSlide`）：页面和抽屉由 `MainView` 建好交进去，划动的距离是 `DrawerSlide` 自己的状态，手指每动一下只重算它，不重算抽屉的会话列表。以前这份状态在 `MainView` 里，每动一下抽屉整个列表重建一遍，真机上划起来一卡一卡的。别把跟手的状态挪回 `MainView`，也别在 `DrawerSlide` 里现建抽屉或页面。松手后的弹簧接着手指的速度走（不超过不冲过头的上限），按钮开关用同一个弹簧（`Spring.drawer`）。划开、划关时的轻震放在抽屉滑完剩下一半路程的那一刻（`DrawerSlide.tickDelay` 按弹簧公式算，松手后 0.04～0.09 秒，用户在真机上试过七成嫌晚）：放在松手时正是弹簧起步的第一帧，震一下会让起步的一点不匀显得更重；放在动画的完成回调里又太晚，没回弹的弹簧要拖很久才算结束，抽屉早就到位了；震动生成器在手指开始拉时预热。
-  - 横向滚动的东西（「活动」页那排 Mini Apps）和列表行的滑动操作都要等边缘右滑判定失败才动（`shouldBeRequiredToFailBy`），所以从最左边开始滑总是开抽屉，从行中间开始滑才是行的操作。
+  - 横向滚动的东西（「活动」页那排 Mini Apps）和列表行的滑动操作都要等边缘右滑判定失败才动（`shouldBeRequiredToFailBy`），所以从最左边开始滑总是开抽屉。列表行的操作一律放在左滑里（用户定的）：右滑留给抽屉，不要给任何行加右滑操作（`.swipeActions(edge: .leading)`）。会话、Bot、群聊的顺序一样，归档（隐藏）在最右，置顶在它左边。
   - iOS 26 上抽屉里的 `Menu` 不加 `.buttonStyle(.plain)`，系统会在标签下面垫一层灰色胶囊（玻璃按钮外面再套一圈），iOS 27 没有。以后往抽屉加菜单、按钮，在 iOS 26 上看一眼。
 - **iPhone 只支持竖屏**（`app/project.yml` 的 `UISupportedInterfaceOrientations`，iPad 四个方向照旧）。大屏 iPhone 横屏时会话 Tab 是分栏，会话页旁边的工作台在 iOS 26 起用的是系统的 inspector；切到别的 Tab 再转回竖屏，后台那个 inspector 在系统的转屏动画里被重排，App 闪退（`UISplitViewController internal inconsistency: unexpected column dimension for resizing`，栈里没有我们的代码）。横屏用得少，所以直接不支持。Duo 展开时系统不理会方向锁，照样会转，走长一点的路径（开过工作台、切过 Bot Tab、回过主屏）再转屏同样闪退，所以 Duo 上完全不用 inspector，工作台在会话旁边自己占一栏（`WorkbenchBeside` 的 `inspector`，和 iOS 26 以前的 iPad 同一套）。iPad 转屏、拖窄窗口按同样的长路径实测不会触发。不要再把 iPhone 横屏打开，要开先解决这个闪退。
 - **从一条会话换到另一条，导航栈不动，只换页里的内容。**会话 Tab 窄屏时推入的是固定的一页（`DrawerView.Route.conversation`），显示的是 `MainView.pushedSession`；在会话里点「新会话」（或分叉、从通知打开别的会话）只改 `pushedSession`，返回仍回到列表（`MainView.showInTabs`）。动导航栈的几种做法都试过，都不行：每条会话一页、把 `[旧会话]` 原地换成 `[新会话]`，真机上（iPhone 14 Pro Max、iOS 27.2.1）有时不重画，旧页面一直留着，像点了没反应；先推入新会话、再去掉下面的旧会话，去掉时系统会播一次返回动画，新页面闪出去又回来，不带动画则新页面被重建、空白一下；把下面那页换成列表的替身、返回后再清掉，清的那一步系统的栈没跟上，之后返回会落到空白页。会话页在会话已在列表里时，出现前就同步接上会话（`ConversationView.hold`），所以原地换内容时不会先空白一帧。
@@ -496,7 +593,7 @@ iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是
 - **iPhone Duo 开合时 Tab 界面按尺寸重建**（`tabLayout` 上的 `.id(ThisDevice.isDuo ? layoutWidth : nil)`）。Duo 展开后，右侧那一列同时放 Tab 栏和导航栏按钮，系统只在 Tab 界面创建时安排这一列：合着启动、再展开，会话一侧的新会话和工作台按钮会丢。Tab、各 Tab 的导航路径和当前会话都存在外层。
   - `DuoPages` 在开合前记下哪些会话开着工作台。重建后按原来的规则重新判断工作台放在旁边还是弹出。
   - 普通会话、Bot 私聊和群聊共用的 `TimelineList` 只在 Duo 上记录各行在内容中的位置。滚动停下时，记住屏幕中间那行的 ID 和读到这一行的比例。等到切换分栏再量，旧页面可能已经按过渡宽度重新换行了。开合时 `DuoPages` 只把前台会话的位置和已绘制范围交给新页面，在底部的照常跟随最新消息。新旧页面可能短暂共存，也可能先关后开。后者要等新页面接手再释放旧页面持有的会话，否则重新订阅时只有最近一页，翻到的旧消息会丢。如果新页面没打开，两秒后释放。
-- **弹出页的顶栏放着自己的按钮时不让系统收起**（`Theme.swift` 的 `steadyBar()`）。iOS 27 在 iPhone Duo 外屏上，弹出页（sheet）的顶栏随内容往下滚会被系统收起：先变虚、再整个变空。输入框获得焦点时页面会自己滚一下，所以键盘一弹，取消、开始、保存、✕ 就跟着没了（「在电脑上新建会话」、新建 Bot 都中过）。主页面在 Duo 上用右侧竖条，不受影响。`saveToolbar`、`editPage`、`closeButton`（含 `SheetStack`）已经带上它；自己往弹出页顶栏放取消、确认、关闭按钮时，在那一页加 `.steadyBar()`。它只管所在那一页：要加在 `NavigationStack` 里面的页面上，加在 sheet 外层没用，推入的下级页要自己加。
+- **弹出页的顶栏放着自己的按钮时不让系统收起**（`Theme.swift` 的 `steadyBar()`）。iOS 27 在 iPhone Duo 外屏上，弹出页（sheet）的顶栏随内容往下滚会被系统收起：先变虚、再整个变空。输入框获得焦点时页面会自己滚一下，所以键盘一弹，取消、开始、保存、✕ 就跟着没了（新建 Bot、以前的「在电脑上新建会话」弹出页都中过）。主页面在 Duo 上用右侧竖条，不受影响。`saveToolbar`、`editPage`、`closeButton`（含 `SheetStack`）已经带上它；自己往弹出页顶栏放取消、确认、关闭按钮时，在那一页加 `.steadyBar()`。它只管所在那一页：要加在 `NavigationStack` 里面的页面上，加在 sheet 外层没用，推入的下级页要自己加。
 - **iPadOS 18 的顶部 Tab 栏会盖住分栏的导航栏**：全宽页面系统会自己把标题挪到第二行，分栏（会话 Tab 的列表和对话）不会，标题、模型选择器、左上角按钮都被挡住。所以 iOS 18–25 的 iPad 上，Tab 栏浮在顶部时会话和 Bot 的分栏整体下移一行（`MainView` 的 `BelowFloatingTabBar`，改的是 UIKit 分栏控制器的安全区，SwiftUI 的 inset、padding 挪不动这层导航栏），切成侧边栏时再收回。iOS 26 起系统自己处理。以后在 Tab 里再放分栏，也要套上它。
 - **iPadOS 27 给分栏让出顶部 Tab 栏有两种摆法，要固定成一种。**某个 Tab 第一次显示时，系统把整个分栏放在 Tab 栏下面；切走再切回来，改成分栏顶到 Tab 栏底下、两栏的导航栏各自下移。前一种会零碎地变成后一种：收起左侧列表、弹出带键盘的表单之后，两栏的标题行先各自下移一行，分栏却还停在 Tab 栏下面，于是标题行整体低一行，要切一次 Tab 才恢复。`BelowFloatingTabBar` 在 iOS 27 上发现页面处在前一种时，让它重算一次安全区，直接进入后一种（`SplitBelowTabBar.settle`）。iPadOS 26.4 上没有这个现象，所以只在 iOS 27 起这样做。
 - **iPadOS 26 起，竖屏把 Tab 栏展开成侧边栏再收回后，分栏两栏的导航栏会留在 Tab 栏下面。**竖屏时侧边栏是盖在页面上的浮层，收回后系统没有再把两栏的导航栏往下挪：标题、模型选择器、左上角按钮被 Tab 栏盖住，切 Tab 不恢复，要把左侧列表收起再展开才好（iPadOS 26.4 和 27.2 都有）。在这个侧边栏里点选一个还没显示过的 Tab，它一出来也是这样。横屏时侧边栏是并排的第三栏，没有这个问题。`BelowFloatingTabBar` 发现自己所在的那一栏处在这种状态时（Tab 栏浮在顶部，它的高度既不在页面的安全区里，也不在这一栏的安全区里），让页面重算一次安全区（`SplitBelowTabBar` 的 `uncover`）。侧边栏还在收回的途中重算不起作用，所以隔一小会儿再试，连续无效到一定次数就停。
@@ -623,9 +720,9 @@ App 不内置图片，设置页里「微信交流群」一行是个链接，在�
 App 把使用统计直接发给 Fish Pocket 服务那边自己部署的 Umami（开源统计），用来看用户实际在用哪些功能、哪里出错，登录了的还能按账号查。`Core/Telemetry.swift` 管开关、队列和发送，`Core/TelemetryUpload.swift` 管发出去的格式（Umami 的 `POST /api/batch`），`Core/TelemetryNames.swift` 管事件名，`scripts/test-swift-units.sh` 测后两个。**只记名字、次数和时间，从不记任何人写的文字。**
 
 - **发到哪**：`<FISH_POCKET_STATS_URL>/api/batch`，用本版本在统计里的网站 ID。两个都是构建设置（`FISH_POCKET_STATS_URL`、`FISH_POCKET_STATS_WEBSITE`，写进 Info.plist 的 `FishPocketStatsURL`、`FishPocketStatsWebsite`；云端从工作流的环境变量读，本地从 `.env.local` 读，和服务地址一样）。统计地址和服务地址分开设，两个版本可以共用一套统计。有一个没带，构建就不发，设置里也没有这个开关。App 直接说 Umami 的格式，以后换统计服务要发版。
-- **默认关闭，用户自己打开**：登录页的登录按钮上面有一个「允许发送使用统计」的勾选框（`StatsConsent`，两个版本都有，不勾也能登录），和「设置 → 使用统计」是同一个开关。只有用户勾了、打开了才发，以后也别改成默认开。关掉时还没发的一起丢掉。大陆版同意隐私政策之前什么都不发（`PrivacyConsent`）。勾选框和设置里的说明都写明只记功能的使用和出错情况、不含聊天记录和用户写的内容。
+- **默认关闭，用户自己打开**：登录页的登录按钮上面有一个「允许发送使用统计」的勾选框（`StatsConsent`，两个版本都有，不勾也能登录），和「设置 → 使用统计」是同一个开关。只有用户勾了、打开了才发，以后也别改成默认开。关掉时还没发的一起丢掉。大陆版同意隐私政策之前什么都不发（`PrivacyConsent`）。勾选框只有一行，写明不含聊天和用户写的内容；只记功能的使用和出错情况这些细节写在设置里的说明和隐私政策里。
 - **用户的操作一次一条，Agent 的合并计数**：用户自己做的事用 `Telemetry.record("功能.细分")`，一次一条、带它发生的时间；页面出现在屏幕上用 `Telemetry.view`，记成 Umami 的页面浏览：窗口回到前台时的当前 Tab、每次切 Tab，以及主要页面每次出现（页面上加 `.statsPage("名字")`，名字是一个小写词，可以带 `-`）。Agent 做的事（工具调用 `tool.*`、工具出错 `tool.*.error`、命令 `cmd.*`、回合结果 `turn.*`、回合由什么开始 `turn.from.*`）在引擎里数（`engine/plugins/ios-telemetry`），见下一条。另有启动 `app.launch`、每天一次的概况 `config`（见「每天的概况」）。
-- **Agent 做的事在引擎里数**：定时任务、聊天软件发来的消息、群聊成员、Bot 的后台任务都在没人打开的会话里跑，App 看不到，所以 `ios-telemetry` 插件听所有会话的事件，按名字累计，存在 `$DSH_IOS_DATA/telemetry-counts.json`（引擎重启不丢）。App 每次发送前调 `GET /api/ios-telemetry?enabled=1` 取走总数、引擎清零，再按 `Telemetry.count` 发出去：一项一条，`count` 是次数，时间是取走的那一刻（`TelemetryUpload.counted`）。统计关着时 App 调 `?enabled=0`，引擎清掉总数、不再计数；引擎连上时也同步一次开关（`Telemetry.engineConnected`）。工具名和命令的规则只在插件里：连接器的工具一律记 `tool.mcp`，`bash` 只认插件 `COMMANDS` 里的命令和 `device` 的能力名（`engine/test/ios-telemetry.test.mjs` 查这份能力名和 `device` 的能力表一致），别的命令不记名字。`turn.from.*` 是开始这一轮的来源：`app`、`im`（聊天软件）、`api`（Bot API）、`web`（别的客户端）、`schedule`、`group`（群聊转给成员）、`team`（DS Bot 别的转交）、`subagent`、`call-idle`、`other`。
+- **Agent 做的事在引擎里数**：定时任务、聊天软件发来的消息、群聊成员、Bot 的后台任务都在没人打开的会话里跑，App 看不到，所以 `ios-telemetry` 插件听所有会话的事件，按名字累计，存在 `$DSH_IOS_DATA/telemetry-counts.json`（引擎重启不丢）。App 每次发送前调 `GET /api/ios-telemetry?enabled=1` 取走总数、引擎清零，再按 `Telemetry.count` 发出去：一项一条，`count` 是次数，时间是取走的那一刻（`TelemetryUpload.counted`）。统计关着时 App 调 `?enabled=0`，引擎清掉总数、不再计数；引擎连上时也同步一次开关（`Telemetry.engineConnected`）。工具名和命令的规则只在插件里：连接器的工具一律记 `tool.mcp`，`bash` 只认插件 `COMMANDS` 里的命令和 `device` 的能力名（`engine/test/ios-telemetry.test.mjs` 查这份能力名和 `device` 的能力表一致），别的命令不记名字。`turn.from.*` 是开始这一轮的来源：`app`、`remote`（用户的电脑）、`im`（聊天软件）、`api`（Bot API）、`web`（别的客户端）、`schedule`、`group`（群聊转给成员）、`team`（DS Bot 别的转交）、`subagent`、`call-idle`、`other`。生图没成功的另记原因 `image.failed.<fish|own>.<原因>`（批量的一张一条）：插件只给一段文字，`image-failures.mjs` 读它归成固定的一类（`no-key`、`balance`、`moderation` 等），文字本身不记。App 的失败卡片按同样的分类给出路（`Models/ImageGenFailure.swift`），两边都用 `engine/test/fixtures/image-gen-failures.json` 里的原文测，升级 dsh-image-gen 后对一遍它的报错有没有变。
 - **什么时候发**：App 在前台时每 45 秒一次，攒满 30 条马上发，离开前台再发一次，一批最多 100 条；没网、服务停了、被限流（5xx、429）时留在手机上（Application Support 的 `telemetry-pending.json`，最多 1000 条）下次再发，别的错误（格式不对）丢掉不重发。
 - **统计里不放账号，不带 IP**：发给统计的不带运行时密钥，也不带任何账号信息，只带一个随机的安装 ID（UserDefaults 里，删 App 重装就换）。Umami 按 IP、User-Agent 和 `id` 算访客，所以 IP 和 User-Agent 都填固定值（`TelemetryUpload.ip`、`userAgent`），`id` 填安装 ID：同一个安装换网络、升级都是同一个访客，Umami 也不按 IP 查地区。Bundle ID 记在 hostname，版本和 build 记在 tag。
 - **按账号查靠服务端的对照表**：登录了 Fish Pocket 账号、统计开着时，App 每天最多一次（换了账号立刻）调 `POST /v1/telemetry/install`（带 session，`{installId}`），服务端记下这个安装 ID 属于哪个账号，注销账号时删掉（`Telemetry.linkToday`，账号由 `AppModel` 通过 `Telemetry.shared.account` 给）。失败了十分钟后再试。账号只进这张表，不进发给统计的事件。
@@ -633,10 +730,12 @@ App 把使用统计直接发给 Fish Pocket 服务那边自己部署的 Umami（
   - 发消息 `send.<会话类型>.<发送方式>`（在 `PromptRequest.id` 里，所有发消息的入口都经过它）、附件来源 `attach.*`、新会话页的建议卡片 `suggest.<agent|chat>.<第几张>` 和 `suggest.import-deepseek`。
   - 新用户走到哪一步：统计打开以后第一次发消息 `first.send`、第一次收到完整回复 `first.reply`（`Telemetry.first`，每个安装各一次）。
   - Fish Pocket 账号：登录 `account.signin.<apple|phone>`、绑定手机号 `account.bind-phone`、注销 `account.delete`（失败的加 `.failed`，带服务端的错误码，不带提示文字）、退出 `account.signout`；购买 `buy.start`、`buy.paid`、`buy.pending`、`buy.cancel`、`buy.failed`、`buy.credited`、`buy.credit-failed`（带 App Store 的商品 ID）、`buy.restore`。打开购买页另记页面浏览（`fishpocket-signin`、`fishpocket`、积分用完时的 `fishpocket-topup`）。
+  - 余额不足的地方：对话、Bot 私聊、群聊里额度用完的提示出现 `quota.shown`（`route` 线路、`place` 在哪、`card` 有没有给出路）、改用 Fish Pocket 成功 `quota.switch`、去登录或购买 `quota.fishpocket`（`step`）、去 DeepSeek 充值 `quota.topup`；`quota.switch` 和 `quota.fishpocket` 的 `place` 还有生图失败 `image`、通话失败 `call`、语音输入 `voice-input`；保存 DeepSeek Key 时查余额的结果 `key.balance`（`result`：`funded`、`empty`、`invalid`、`unknown`，`from` 哪个入口）和没余额时选了哪项 `key.balance.choice`。
   - DS Bot 的操作：经 `BotModel.call` 的那几个用户操作（新建、删除、编辑 Bot 和群聊，定时任务，连接器，聊天软件，回答审批和提问等，名单在 `BotModel.counted`）记 `bot.<操作名>`，失败的 `bot.<操作名>.failed`。
-  - 语音：发起通话 `call.<session|bot>`、结束 `call.end`（`by`：用户、对方挂断、没人说话、被系统打断；`seconds`）、失败 `call.failed`（`kind`：没设置好、麦克风、识别、合成被拒、音频，以及接入方式被拒的具体原因：Fish Pocket 余额不足 `balance`、没绑定手机号 `phone`、登录失效 `signed-out`、自己的 Key 无效 `invalid-key`、Key 没被接受 `key-rejected`、所选计费方式没有额度 `no-quota`；`seconds`）；朗读 `readaloud`、语音消息 `voicemsg.play`。
+  - 语音：发起通话 `call.<session|bot>`、结束 `call.end`（`by`：用户、对方挂断、没人说话、被系统打断；`seconds`）、失败 `call.failed`（`kind`：没设置好、麦克风、识别、合成被拒、音频，以及接入方式被拒的具体原因：Fish Pocket 余额不足 `balance`、没绑定手机号 `phone`、登录失效 `signed-out`、自己的 Key 无效 `invalid-key`、Key 没被接受 `key-rejected`、所选计费方式没有额度 `no-quota`；`seconds`）；按住说话失败 `voice-input.failed`（`line`：`deepseek`、`own`、`fish`；`kind`）；朗读 `readaloud`、语音消息 `voicemsg.play`。
   - Mini App（示例按 id，用户自己做的只记 `miniapp.mine`）、插件安装和更新的结果 `plugin.<install|update>.<done|failed|cancel>`、操控手机 `phone-control.<start|stop>`。
   - 出错：引擎启动 `engine.ready`（`ms`：启动用了多久）、`engine.restart`、`engine.stalled`、`engine.exited`、`engine.install-failed`、`engine.unsupported`；连 Fish Pocket 服务失败按接口和状态计数 `fp.fail.<接口>.<状态码或网络错误>`：网络错误分 `offline`、`timeout`、`lost`、`dns`、`refused`、`tls`，别的记成 `net<错误码>`（`FishPocketHTTP.networkFailure`）；请求被取消的（页面离开屏幕时 `.task` 会取消它）不算失败，登录过期的 401 要等刷新也失败了才算（`renewsOn401`）。
+  - 远程控制 `remote.*`（`RemoteStats`）：开始连接 `remote.connect.start`（`way`：扫码、云端账号、自己的服务器、直连、接受共享）、登录 `remote.signin`、配对 `remote.pair`、附近的电脑 `remote.nearby`，新建会话 `remote.new`、发消息 `remote.send`（哪种智能体、几个附件、几个引用、插话还是排队）、回应 `remote.answer`，以及 Git、预览、导出、云盘、共享、编排、智能体和模型服务的操作，让电脑控制这台设备 `remote.host.*`；失败的在后面加 `.failed`，带错误种类。跳出 App 的 `remote.out.<site|download|app|repository|login|agent-site|agent-login|request|preview>`，`from` 是在哪一页点的。
   - 从 App 外面进来：链接 `open.link.<打开的东西>`（小组件、主屏幕图标、NFC、灵动岛）、快捷指令和 Siri `open.shortcut.<打开的东西>`、系统分享 `share.<去处>`（带文件个数）。点通知打开的分不出来，没记。
 
   以后新加用户能感知的功能，在它的入口加一个 `record`；新加主要页面，加 `.statsPage`。
@@ -646,9 +745,10 @@ App 把使用统计直接发给 Fish Pocket 服务那边自己部署的 Umami（
 
 ## 未成年人模式
 
-大陆版的未成年人模式（`Wellbeing/`）锁的是整个 App：每天的时长、22:00 到 6:00 的夜间（监护人可以放开）。开关、监护人密码、首次选的年龄和近几天的用时存在 Keychain 里，删 App 重装还在，不会因此多出当天的时长；忘记密码要设备本人验证（面容 ID 或锁屏密码）才能重设。Debug 版用启动参数 `-dshResetAge YES` 连同 Keychain 里的一起清掉年龄和未成年人模式，配合 `-dshConsent ask`，同意页会重新问年龄。
+大陆版的未成年人模式（`Wellbeing/`）锁的是整个 App：每天的时长、22:00 到 6:00 的夜间（监护人可以放开）。年龄段未满 18 周岁就要开（同意页、用 Bot 之前），不满 14 周岁还要监护人同意。开关、监护人密码、年龄段和近几天的用时存在 Keychain 里，删 App 重装还在，不会因此多出当天的时长；忘记密码要设备本人验证（面容 ID 或锁屏密码）才能重设。登录 Fish Pocket 账号后，开关和每日时长上限也存在账号里（见「大陆版和国际版」里用 Bot 要登录那一条），密码不上传。Debug 版用启动参数 `-dshResetAge YES` 连同 Keychain 里的一起清掉年龄段和未成年人模式，配合 `-dshConsent ask`，同意页会重新问年龄。
 
 - **以后新加能浏览网页、打开外部链接、进网页版、装插件、连聊天软件的入口，未成年人模式下都要监护人密码**：整页用 `.guardianLocked(_:close:)`，单个操作用 `await GuardianPrompt.ask(_:)`。输对一次，10 分钟内别处不再问。
-- 连着的聊天软件在未成年人模式下由 `MinorChats` 用 DS Bot 的 `im-update` 暂停，关掉未成年人模式时恢复原来开着的。
+- 连着的聊天软件在未成年人模式下由 `MinorChats` 用 DS Bot 的 `im-update` 暂停，关掉未成年人模式（而且 Bot 能用）时恢复原来开着的。
 - **告诉模型的那一句跟着开关走，只在变的时候进历史**（`engine/plugins/ios-host/bot-care.mjs`）：打开时 Bot 和普通会话的运行时上下文里多一句「用户是未成年人」，关掉时，上一份快照里有这句的会话改成一句「未成年人模式已关闭，之前的说明不再适用」，不然模型只看到那句话没了，会一直当用户是未成年人。DSH 只在快照文字变了时才往历史里追加，所以每次开关各进一次，之后不再重复；从没被告知过的会话什么都不加。
-- 风险提醒（求助卡片出现过）只记时间、在哪和哪一类，不记聊天内容，只存在本机，监护人在未成年人模式页里看。
+- 风险提醒（求助卡片出现过）只记时间、在哪和哪一类，不记聊天内容，存在本机，监护人在未成年人模式页里看；另外只把哪一类和时间报给账号（`WellbeingSync.reportCrisis`）。
+- **连续使用提醒（每 2 小时一次，成年人也有）只算和 Bot 在一起的时间**（用户定的，`Wellbeing`、`BotStreak.swift`）：App 在前台，而且最近 3 分钟碰过屏幕、开着 Bot 私聊或群聊，或者正在和 Bot 语音通话，才计时。普通会话不算；App 不在前台一律算休息，不管 Agent 在后台做什么，通话也一样。离开的时间不计入，离开满 5 分钟从零重新计时。「今天和 Bot 聊了很久」「已经很晚了」两个提醒用同一种计时。未成年人模式的每日时长另算，是整个 App 的，后台的语音通话也算。以后新加 Bot 的聊天页，要接上 `ConversationWellbeing(bot: true)` 才计时。

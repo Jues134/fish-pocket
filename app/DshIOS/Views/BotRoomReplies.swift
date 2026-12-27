@@ -7,6 +7,7 @@ struct RoomRelayView: View {
     @Environment(\.botTimeline) private var timeline
     let relay: RoomRelay
     let running: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// A member's messages in a row read as one block under its name.
     private struct Block: Identifiable {
@@ -62,7 +63,7 @@ struct RoomRelayView: View {
 
     private func rows(_ replies: [JSON], speaking: [BotInfo], working: Bool, animated: Bool) -> some View {
         let team = app.botTeam
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: ReadingType.at(dynamicTypeSize).rowSpacing) {
             ForEach(Self.stack(replies)) { block in
                 let reply = block.reply
                 let bot = reply["botId"].string.flatMap(team.bot)
@@ -77,9 +78,7 @@ struct RoomRelayView: View {
                 case "user":
                     // What the user added while the round ran.
                     VStack(alignment: .trailing, spacing: 4) {
-                        QuotedText(text: reply["text"].string ?? "").font(.callout)
-                            .padding(.horizontal, 16).padding(.vertical, 10)
-                            .userBubble()
+                        QuotedText(text: reply["text"].string ?? "").bubbleText()
                         if let via = reply["via"].string {
                             Label("来自\(IMPlatform.name(via))", systemImage: "arrow.down.left.circle").font(.caption2).foregroundStyle(Palette.faint)
                         }
@@ -88,8 +87,15 @@ struct RoomRelayView: View {
                     .padding(.leading, 60)
                 default:
                     if let line = Self.event(reply, name: bot?.name ?? reply["name"].string ?? String(localized: "有个 Bot")) {
-                        RoomEventLine(symbol: line.symbol, text: line.text, tone: line.failed ? Palette.removed : Palette.secondary, bot: bot,
-                                      detail: reply["kind"].string == "failed" ? Self.failureDetail(reply) : nil)
+                        VStack(alignment: .leading, spacing: 14) {
+                            RoomEventLine(symbol: line.symbol, text: line.text, tone: line.failed ? Palette.removed : Palette.secondary, bot: bot,
+                                          detail: reply["kind"].string == "failed" ? Self.failureDetail(reply) : nil)
+                                // A small line: several in a row stay together between the messages.
+                                .padding(.vertical, -6)
+                            if reply["kind"].string == "failed", ["QUOTA", "ACCOUNT_QUOTA"].contains(reply["code"].string ?? ""), let bot {
+                                RoomQuotaAction(bot: bot, key: "\(relay.call.id)/\(block.id)")
+                            }
+                        }
                     }
                 }
             }
@@ -299,6 +305,58 @@ struct RoomRelayView: View {
     }
 }
 
+/// Under a member's 模型的额度用完了, where Fish Pocket credits can be bought (`offeredOnQuota`): the
+/// member moves to them (its own model, so its chat and its seat in every group follow), or, with no
+/// credits yet, Fish Pocket opens to sign in or buy. One on Fish Pocket already is offered more credits.
+/// A member that has moved since keeps its old line without the button.
+struct RoomQuotaAction: View {
+    let bot: BotInfo
+    /// The round and the line, so a line drawn again is counted once.
+    let key: String
+    @Environment(AppModel.self) private var app
+    @State private var switching = false
+
+    private var onFishPocket: Bool { bot.runningModel?.hasPrefix(FishPocketAPI.provider + "/") == true }
+
+    var body: some View {
+        if app.fishPocket.offeredOnQuota {
+            Group {
+                if onFishPocket {
+                    Button("购买积分") {
+                        Haptics.tap()
+                        FishPocketSwitch.open(place: "group", app: app)
+                    }
+                } else if app.fishPocket.signedIn, (app.fishPocket.balance ?? 0) > 0 {
+                    Button("让它改用 Fish Pocket") { Task { await move() } }
+                        .disabled(switching)
+                } else {
+                    Button("用 Fish Pocket 继续") {
+                        Haptics.tap()
+                        FishPocketSwitch.open(place: "group", app: app)
+                    }
+                }
+            }
+            .buttonStyle(.capsule(.outline, height: 32))
+            .fixedSize()
+            .padding(.leading, 28)
+            .task {
+                let route = bot.runningModel.flatMap { $0.split(separator: "/", maxSplits: 1).first.map(String.init) }
+                FishPocketSwitch.shown(key, route: route, place: "group", card: true)
+            }
+        }
+    }
+
+    private func move() async {
+        Haptics.tap()
+        switching = true
+        defer { switching = false }
+        guard await FishPocketSwitch.move(bot, app: app) else { return }
+        Telemetry.record("quota.switch", ["place": .string("group")])
+        Haptics.success()
+        app.showToast(String(localized: "\(bot.name)改用 Fish Pocket 了。在群里再说一句，它就会接着回复。"))
+    }
+}
+
 /// A line of a group round that is not a message.
 struct RoomEventLine: View {
     let symbol: String
@@ -338,6 +396,7 @@ struct RoomMessage: View {
     var length: Int?
     @State private var whole: String?
     @State private var loading = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var text: String { whole ?? texts.map(BotEarlierParts.withoutLongNote).joined(separator: "\n\n") }
 
@@ -356,7 +415,10 @@ struct RoomMessage: View {
                 if let whole {
                     MarkdownView(text: whole)
                 } else {
-                    ForEach(Array(texts.enumerated()), id: \.offset) { _, text in MarkdownView(text: BotEarlierParts.withoutLongNote(text)) }
+                    ForEach(Array(texts.enumerated()), id: \.offset) { index, text in
+                        MarkdownView(text: BotEarlierParts.withoutLongNote(text))
+                            .padding(.top, index > 0 ? ReadingType.at(dynamicTypeSize).paragraphSpacing - 6 : 0)
+                    }
                 }
                 if let file, whole == nil {
                     Button {

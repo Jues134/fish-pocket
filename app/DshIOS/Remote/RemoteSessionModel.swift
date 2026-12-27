@@ -5,7 +5,6 @@ import Observation
 struct RemoteSlash {
     let command: String
     let rest: String
-    let multiline: Bool
 
     init?(_ raw: String) {
         let trimmed = raw.drop { $0.isWhitespace }
@@ -14,7 +13,6 @@ struct RemoteSlash {
         let token = body.prefix { !$0.isWhitespace }
         command = token.lowercased()
         rest = String(body.dropFirst(token.count))
-        multiline = raw.contains { $0.isNewline }
     }
 
     /// A token that could name a command; `/Users/me` never does.
@@ -26,168 +24,172 @@ struct RemoteSlash {
     }
 }
 
-/// One remote session while it is open: its timeline, what its agent is doing and asking, and
-/// the things the user can do to it. The durable part (records, metadata) comes as a snapshot and
-/// then as numbered events over a WebSocket; a gap or a reconnect is filled from the server's
-/// event log. The live part (status, capabilities, pending requests) is re-read whenever the
-/// channel is re-established, and counts as current only while the channel is up.
+/// One remote session while it is open: what was said, what its agent is doing and asking, and
+/// the things the user can do to it. It comes from the computer as one stream, a snapshot and then
+/// whole records (`RemoteConversation`); a stream that drops is asked for again and starts over
+/// with a snapshot, so nothing has to be filled in.
 @MainActor
 @Observable
-final class RemoteSessionModel: Identifiable {
+final class RemoteSessionModel: Identifiable, RemoteComposing {
     enum Link: Equatable { case connecting, live, reconnecting, failed(String) }
+    /// What a message sent while the agent works does: goes into that work, or waits for its end.
+    enum Delivery: String { case auto, steer, queue }
 
     let id: String
+    let deviceId: String
+    /// What the computer calls the session.
+    let own: String
     private(set) var meta: RemoteSession?
     private(set) var rows: [RemoteRow] = []
     private(set) var hasOlder = false
     private(set) var loadingOlder = false
+    /// What is on the computer has been read at least once.
     private(set) var loaded = false
     private(set) var link = Link.connecting
-    private(set) var state: RemoteRuntimeState?
     private(set) var capabilities = RemoteCapabilities()
-    private(set) var notices: [RemoteNotice] = []
-    private(set) var plan: RemotePlan?
-    private(set) var catalog: RemoteCatalog?
+    private(set) var selections: [RemoteSelection] = []
+    private(set) var usage: RemoteUsage?
+    private(set) var actions: [RemoteSessionAction] = []
+    private(set) var requests: [RemoteRequest] = []
+    private(set) var slots: [RemoteSlot] = []
+    /// The agent's to-do list, and the plan a request is about, by the slot each is in.
+    private(set) var todos: [RemoteTodo] = []
+    private(set) var documents: [String: String] = [:]
+    private(set) var queued: [RemoteQueued] = []
     private(set) var commands: [RemoteCommand] = []
     private(set) var pending: [RemotePendingMessage] = []
-    /// A send, stop, takeover or answer is on its way.
+    /// A stop, a change or an answer is on its way.
     private(set) var working = false
     /// Requests answered from here that the agent has not settled yet.
     private(set) var answering: Set<String> = []
-    /// Bumped when a command asks for the model and permission menu.
-    private(set) var optionsRequest = 0
-    /// Status, capabilities and requests were read since the channel last came up. Observed:
-    /// what can be sent or answered follows it.
-    private var fresh = false
     /// The channel has been down for longer than a moment. A short drop (the app back in
-    /// front, a network change, the server closing an idle socket) reconnects without a word:
-    /// only one that lasts is said, in the title and the composer.
+    /// front, a network change) reconnects without a word: only one that lasts is said, in the
+    /// title and the composer.
     private(set) var struggling = false
+    /// The computer no longer has the session: asking again changes nothing.
+    private(set) var gone = false
+    var failed: Bool { if case .failed = link { true } else { false } }
+    /// The turn the agent is in, from the records: the list's own word for it comes a moment later.
+    private var recordsBusy = false
     var error: String?
     /// Something to mention in passing (a toast), not a failure to stop for.
     var notice: String?
+    /// What a command or one of the agent's actions answered, shown once as it was said.
+    var reply: String?
+    /// A copy of the session was made: the page goes there.
+    var opened: String?
     var draft = ""
     /// Text quoted from the conversation, sent as blockquotes ahead of the draft (`MessageQuotes`).
     private(set) var quotes: [String] = []
     /// Bumped by a new quote: the input takes the keyboard, to write what the quote is for.
     private(set) var quoteRequest = 0
     var attachments: [RemoteUpload] = []
+    /// What the draft points at with `@`, as it was picked (`RemoteMentions`).
+    var mentions: [RemoteMention] = []
+    /// 按住说话 in the input, as in a conversation on this phone: the words go as the message.
+    @ObservationIgnored let voice = VoiceInput()
 
     @ObservationIgnored private weak var store: RemoteStore?
-    @ObservationIgnored private var items: [RemoteItem] = []
+    @ObservationIgnored private var conversation = RemoteConversation()
     @ObservationIgnored private var builder = RemoteTimelineBuilder()
-    @ObservationIgnored private var cursor = "seq:0"
-    @ObservationIgnored private var seen: Set<String> = []
-    @ObservationIgnored private var seenOrder: [String] = []
     @ObservationIgnored private var run: Task<Void, Never>?
-    /// Live facts were read at this time; frames that arrived earlier are older than them.
-    @ObservationIgnored private var barrier = 0.0
     @ObservationIgnored private var rebuildQueued = false
     @ObservationIgnored private var suspended = false
     @ObservationIgnored private var patience: Task<Void, Never>?
+    /// The state each document and list beside the conversation was read at.
+    @ObservationIgnored private var slotReads: [String: String] = [:]
 
     /// How long the channel may be down before the page says so.
     private static let quietReconnect = Duration.seconds(5)
+    /// Turns a stream starts with, and what a session keeps once its page has closed.
+    private static let recentTurns = 12
+    private static let parkedTurns = 20
 
-    private static let windowLimit = 1000
-    /// What a session keeps once its page has closed: enough to show at once when it is opened
-    /// again. Whatever the reader paged back to is let go, and read again if they go back.
-    private static let parkedLimit = 200
-    private static let liveKinds: Set<String> = ["session.meta.updated", "runtime.state.updated", "runtime.capability.updated", "runtime.catalog.updated"]
-    private static let readKinds: Set<String> = ["runtime.state.updated", "runtime.capability.updated", "runtime.notice.snapshot", "runtime.notice.updated"]
-
-    init(id: String, store: RemoteStore) {
+    /// `first`: the message the session was just made with here (`RemoteNewSession`). It shows until
+    /// the computer's own record of it comes, as one sent from this page does.
+    init(id: String, store: RemoteStore, first: RemotePendingMessage? = nil) {
         self.id = id
+        (deviceId, own) = RemoteId.split(id)
         self.store = store
         meta = store.sessions[id]
+        if let first {
+            pending = [first]
+            rebuild()
+        }
     }
 
-    private var path: String { "/sessions/\(RemoteClient.encode(id))" }
-    private var client: RemoteClient? { store?.client }
+    private var links: RemoteLinks? { store?.links }
 
     // MARK: What the page reads
 
-    /// Status, capabilities and requests are current.
-    var current: Bool { link == .live && fresh }
-    var online: Bool { meta?.deviceOnline ?? false }
-    var status: RemoteStatus { (current ? state?.status : nil) ?? meta?.status ?? .unknown }
-    var busy: Bool { online && status.busy }
-    var takeover: Bool { meta?.takeover ?? false }
+    var device: RemoteDevice? { store?.device(deviceId) }
+    /// What is shown is what the computer has now.
+    var current: Bool { link == .live }
+    var online: Bool { device?.usable ?? false }
+    var status: RemoteStatus { meta?.status ?? .unknown }
+    var busy: Bool { online && (recordsBusy || status.busy) }
     var cwd: String? { meta?.cwd }
+    var sessionId: String? { id }
 
-    /// Requests waiting for an answer, approvals first.
-    var interactions: [RemoteNotice] {
-        notices.filter { $0.type == "interaction" && $0.visible }.sorted { ($0.isApproval ? 0 : 1) < ($1.isApproval ? 0 : 1) }
+    /// Requests the agent cannot go on without, approvals first; then the ones it can.
+    var interactions: [RemoteRequest] {
+        requests.filter { !$0.expired }.sorted { ($0.blocking ? 0 : 1, $0.isApproval ? 0 : 1) < ($1.blocking ? 0 : 1, $1.isApproval ? 0 : 1) }
     }
+    private var blocked: Bool { requests.contains { $0.blocking && !$0.expired } }
 
-    /// Notes the agent left that need no answer.
-    var notifications: [RemoteNotice] { notices.filter { $0.type == "notification" && $0.visible } }
+    /// Another program on the computer has the session open and writes to it.
+    var lockedElsewhere: Bool { capabilities.supports("send") && capabilities.reason("send") == "locked_by_other_writer" }
 
-    /// A message goes as a new turn, or into the running one where the agent only takes those.
-    private var steers: Bool { busy && !capabilities.allows("session.send_message") && capabilities.allows("session.steer") }
-    var canSend: Bool {
-        current && (capabilities.allows("session.send_message") || steers) && !interactions.contains(where: \.blocksSession)
-    }
+    /// While the agent works, whether a message can go into that work, and whether it can wait for its end.
+    var canSteer: Bool { busy && !blocked && capabilities.allows("steer") }
+    var canQueue: Bool { busy && !blocked && (capabilities.allows("queue") || (!capabilities.allows("steer") && capabilities.allows("send"))) }
+    var canSend: Bool { current && !blocked && (busy ? canSteer || canQueue : capabilities.allows("send")) }
     /// The channel is coming back and a message could be sent a moment ago. Sending is taken
     /// and waits for it, rather than being refused over a drop the user was never told about.
     var sendWaits: Bool {
-        guard loaded, online, takeover, !current, !struggling else { return false }
+        guard loaded, online, !current, !struggling, !blocked else { return false }
         if case .failed = link { return false }
-        return capabilities.allows("session.send_message") && !interactions.contains(where: \.blocksSession)
+        return capabilities.allows("send") || capabilities.allows("steer") || capabilities.allows("queue")
     }
-    var canAttach: Bool { capabilities.allows("runtime.attachment") }
-    /// Approvals can be answered from here (an agent that says nothing about it is taken to allow it).
-    var canApprove: Bool { !capabilities.offers("session.interaction.approval") || capabilities.allows("session.interaction.approval") }
-    var canInterrupt: Bool { current && busy && (capabilities.allows("session.interrupt") || !capabilities.offers("session.interrupt")) }
-    var canChoose: Bool { current && (capabilities.allows("catalog.model") || capabilities.allows("catalog.permission")) }
-    var canCommand: Bool { current && capabilities.allows("session.commands") }
-    var canToggleTakeover: Bool { link == .live && online && !working }
+    var canAttach: Bool { capabilities.allows("input_file") || capabilities.allows("input_image") }
+    var canInterrupt: Bool { current && busy && (capabilities.allows("interrupt") || !capabilities.supports("interrupt")) }
+    var canChoose: Bool { current && !selections.isEmpty && (capabilities.allows("set_selections") || !capabilities.supports("set_selections")) }
+    var canCommand: Bool { current && !lockedElsewhere && (capabilities.allows("run_command") || !commands.isEmpty || capabilities.allows("send")) }
+    var canFork: Bool { current && !busy && capabilities.allows("fork") }
 
     /// Why nothing can be sent right now; nil when the composer is open.
     var sendBlock: String? {
         if case .failed(let message) = link { return message }
-        if !loaded { return nil }
-        if !online { return String(localized: "电脑离线，只能查看历史") }
-        if !takeover { return String(localized: "这个会话在电脑上进行，接管后才能从这里发消息") }
-        // Connecting, or reading the agent's state again: the composer stays and takes what is
-        // typed, only sending waits; the title says what is going on. What follows judges by
-        // facts that are current.
-        guard current else { return nil }
+        if let device, device.needsPairing { return String(localized: "这台电脑开了端到端加密，要先和这部手机配对") }
+        if let device, device.encryptionOff { return String(localized: "这台电脑的端到端加密被关掉了，确认后才能继续") }
+        // From a link, of a computer this phone is not connected to.
+        if device == nil, !loaded, let store, store.account == nil || store.loaded { return String(localized: "没有连接这个会话所在的电脑") }
+        if !online { return loaded ? String(localized: "电脑离线，只能查看已经读到的内容") : String(localized: "电脑离线，打开电脑上的 Agents Anywhere 后再看") }
+        // Connecting: the composer stays and takes what is typed, only sending waits; the title says
+        // what is going on. What follows judges by facts that are current.
+        guard loaded, current else { return nil }
+        if lockedElsewhere { return String(localized: "这个会话正在电脑上的另一个程序里打开着，在那边关掉后才能从这里发消息") }
         // While the agent works the composer stays, whatever can be sent: stopping it is there.
         if busy { return nil }
-        if interactions.contains(where: \.blocksSession) { return String(localized: "先回应智能体的请求") }
-        if !capabilities.allows("session.send_message") { return unavailableText }
+        if !capabilities.allows("send") { return unavailableText }
         return nil
     }
 
-    /// Why the agent takes no message, in words: its instance on the computer is not up, the
-    /// kind of agent cannot, or what it said itself. A bare code says nothing to a reader.
     private var unavailableText: String {
-        if let meta, let agent = store?.agents.first(where: { $0.id == meta.agentId }), !agent.ready {
-            return String(localized: "电脑上的 \(agent.name) 还没就绪（\(agent.statusText)），请在电脑上的 Agents Anywhere 里看一下")
-        }
-        let reason = capabilities.reason("session.send_message") ?? ""
-        switch reason {
-        case "runtime_capability_unsupported": return String(localized: "这种智能体的会话不能从这里发消息")
-        case "runtime_capability_unavailable", "": return String(localized: "电脑上的智能体现在收不了消息，可能还在启动。稍后点右上角的「重新同步」再试")
-        case "connector_offline": return String(localized: "电脑离线，只能查看历史")
-        case "session_not_taken_over": return String(localized: "这个会话在电脑上进行，接管后才能从这里发消息")
+        switch capabilities.reason("send") {
+        case "model_provider_not_configured": return String(localized: "这个会话用的模型服务已经不在电脑上的配置里，换一个会话或在电脑上处理")
+        case let reason? where reason.contains(" ") || reason.unicodeScalars.contains { $0.value > 0x2E80 }: return reason
         default:
-            let readable = reason.contains(" ") || reason.unicodeScalars.contains { $0.value > 0x2E80 }
-            return readable ? reason : String(localized: "电脑上的智能体现在收不了消息，可能还在启动。稍后点右上角的「重新同步」再试")
+            return capabilities.supports("send") ? String(localized: "电脑上的智能体现在收不了消息，可能还在启动，稍后再试") : String(localized: "这种智能体的会话不能从这里发消息")
         }
     }
 
-    /// The model and permission in force, as the option menu names them.
+    /// The model (with its level) and the permission in force.
     var modelLabel: String? {
-        guard let selection = state?.selections["model"] ?? nil, let found = catalog?.model(for: selection) else { return nil }
-        return [found.model.option.name, found.effort?.name].compactMap { $0 }.joined(separator: " · ")
+        let names = ["model", "effort", "thought_level"].compactMap { role in selections.first { $0.role == role }?.current }
+        return names.isEmpty ? nil : names.joined(separator: " · ")
     }
-
-    var permissionLabel: String? {
-        guard let selection = state?.selections["permission"] ?? nil else { return nil }
-        return catalog?.permissions.first { $0.selectionId == selection }?.name
-    }
+    var permissionLabel: String? { selections.first(where: \.isPermission)?.current }
 
     /// Every block of the loaded turns, for the list of changed files.
     var blocks: [AssistantBlock] {
@@ -207,10 +209,16 @@ final class RemoteSessionModel: Identifiable {
         return nil
     }
 
+    func slot(_ id: String?) -> RemoteSlot? { id.flatMap { id in slots.first { $0.id == id } } }
+    /// Commands the agent left running on the computer.
+    var backgroundCommands: [RemoteSlot] { slots.filter { $0.kind == .log && $0.running } }
+
     // MARK: Connection
 
     func start() {
-        guard run == nil, !suspended, let store, let client = store.client else { return }
+        guard run == nil, !suspended, let links else { return }
+        // Nothing to ask: the store says when the computer is there (`follow`).
+        guard online else { return }
         run = Task { [weak self] in
             var attempt = 0
             while !Task.isCancelled {
@@ -218,26 +226,22 @@ final class RemoteSessionModel: Identifiable {
                 do {
                     if self.link != .live { self.link = self.loaded ? .reconnecting : .connecting }
                     self.worry()
-                    if !self.loaded { try await self.loadSnapshot(client) }
-                    let ticket = try await client.ticket(sessionId: self.id)
-                    for try await frame in client.frames("\(self.path)/ws", ticket: ticket) {
-                        if frame["type"].string == "session.subscribed" {
-                            // Subscribed before reading: nothing falls between the read and the stream.
-                            try await self.reconcile(client)
-                            self.link = .live
-                            self.calm()
-                            attempt = 0
-                        } else {
-                            try await self.receive(frame, client)
-                        }
+                    let events = try await links.stream(self.deviceId, RemoteService.sessions, "watch", [
+                        "session_id": .string(self.own), "max_turns": .number(Double(Self.recentTurns)), "include_commands": false,
+                        "slot_kinds": ["timeline", "document", "checklist", "log"],
+                    ])
+                    for try await event in events {
+                        guard !Task.isCancelled else { return }
+                        attempt = 0
+                        self.receive(event)
                     }
-                    throw RemoteError(kind: .server, message: String(localized: "与服务器的连接中断"))
+                    throw RemoteError(kind: .server, message: String(localized: "与电脑的连接中断"))
                 } catch {
                     guard !Task.isCancelled else { return }
                     let failure = RemoteError(error)
-                    self.fresh = false
                     guard failure.transient else {
                         self.calm()
+                        self.gone = failure.kind == .notFound
                         if failure.kind != .cancelled { self.link = .failed(failure.message) }
                         self.run = nil
                         return
@@ -254,8 +258,8 @@ final class RemoteSessionModel: Identifiable {
     private func stop() {
         run?.cancel()
         run = nil
-        fresh = false
         calm()
+        if link == .live { link = .reconnecting }
     }
 
     /// The channel is not up: it is said only if that lasts.
@@ -275,18 +279,14 @@ final class RemoteSessionModel: Identifiable {
         if struggling { struggling = false }
     }
 
-    /// The session is no longer kept, or the account went.
-    func close() {
-        stop()
-    }
+    /// The session is no longer kept, or its computer went.
+    func close() { stop() }
 
     /// The page went away: the channel closes and only the recent end of the timeline stays,
     /// so that a kept session costs a bounded amount of memory however far back it was read.
     func park() {
         suspend()
-        guard items.count > Self.parkedLimit else { return }
-        items.removeFirst(items.count - Self.parkedLimit)
-        hasOlder = true
+        conversation.trim(to: Self.parkedTurns)
         rebuild()
     }
 
@@ -294,7 +294,6 @@ final class RemoteSessionModel: Identifiable {
     func suspend() {
         suspended = true
         stop()
-        if link == .live { link = .reconnecting }
     }
 
     func resume() {
@@ -302,208 +301,109 @@ final class RemoteSessionModel: Identifiable {
         start()
     }
 
-    /// Read everything again (pull to refresh, or after a failure).
+    /// Read everything again (a failure, or the menu).
     func refresh() async {
-        guard let client else { return }
         stop()
         answering = []
-        if online { _ = try? await client.post("\(path)/sync") }
-        loaded = false
-        link = .connecting
+        await links?.check()
+        if case .failed = link { link = loaded ? .reconnecting : .connecting }
         start()
     }
 
-    private func loadSnapshot(_ client: RemoteClient) async throws {
-        let value = try await client.get("\(path)/snapshot", query: ["limit": "100"])
-        guard value["session"]["id"].string == id else {
-            throw RemoteError(kind: .invalid, message: String(localized: "服务器返回了无法识别的内容"))
+    private func receive(_ event: JSON) {
+        let change = conversation.apply(event)
+        if event["type"].string == "session_deleted" { return }
+        if change.contains(.session) {
+            let session = conversation.session
+            capabilities = RemoteCapabilities(session["capabilities"])
+            let selections = session["selections"].array.compactMap(RemoteSelection.init)
+            if selections != self.selections, !working { self.selections = selections }
+            let commands = session["commands"].array.compactMap(RemoteCommand.init)
+            if !commands.isEmpty { self.commands = commands }
+            usage = RemoteUsage(session["usage"])
+            actions = session["actions"].array.compactMap(RemoteSessionAction.init)
+            if let next = store?.upsert(session, of: deviceId) { meta = next }
         }
-        store?.upsert(value["session"])
-        meta = RemoteSession(value["session"]) ?? meta
-        items = []
-        hasOlder = value["timeline"]["hasMore"].bool ?? false
-        merge(value["timeline"]["items"].array.compactMap(RemoteItem.init), history: false)
-        state = RemoteRuntimeState(value["state"])
-        capabilities = RemoteCapabilities(value["effectiveCapabilities"])
-        notices = value["notices"].array.compactMap(RemoteNotice.init)
-        cursor = value["eventCursor"].string ?? "seq:0"
-        seen = []
-        seenOrder = []
-        catalog = nil
-        loaded = true
-        rebuild()
+        if change.contains(.requests) {
+            requests = conversation.requests
+            answering.formIntersection(requests.map(\.id))
+            readDocuments()
+        }
+        if change.contains(.slots) {
+            slots = conversation.slots
+            readDocuments()
+        }
+        if conversation.loading != "loading", link != .live || !loaded {
+            // Its history could not be read: the session itself may still go on.
+            if let problem = conversation.problem, conversation.turns.isEmpty { error = problem.isEmpty ? String(localized: "电脑没有读到这个会话的历史") : problem }
+            loaded = true
+            link = .live
+            calm()
+        }
+        if !change.isEmpty { queueRebuild() }
     }
 
-    private func sequence(_ cursor: String) -> Int { Int(cursor.dropFirst(4)) ?? 0 }
-
-    private func advance(_ next: String?) {
-        if let next, sequence(next) > sequence(cursor) { cursor = next }
-    }
-
-    private func receive(_ frame: JSON, _ client: RemoteClient) async throws {
-        guard frame["sessionId"].string == id else { return }
-        let type = frame["type"].string ?? ""
-        switch type {
-        case "planning.state.updated":
-            plan = RemotePlan(frame["payload"]["state"])
-            return
-        case "goal.state.updated":
-            return
-        default:
-            break
-        }
-        if type == "session.refetch_required" || (frame["sequence"].int ?? 0) > sequence(cursor) + 1 {
-            try await reconcile(client)
-        }
-        if Self.readKinds.contains(type), (frame[RemoteClient.arrival].double ?? .infinity) < barrier { return }
-        let wasOnline = online
-        apply(frame)
-        queueRebuild()
-        if online, !wasOnline { try await reconcile(client) }
-    }
-
-    private func apply(_ event: JSON) {
-        guard event["sessionId"].string == id, (event["sequence"].int ?? 0) >= sequence(cursor) else { return }
-        let type = event["type"].string ?? ""
-        let durable = !Self.liveKinds.contains(type)
-        let eventId = event["eventId"].string ?? ""
-        if durable, seen.contains(eventId) { return }
-        let payload = event["payload"]
-        switch type {
-        case "session.meta.updated":
-            store?.upsert(payload["session"])
-            if let next = RemoteSession(payload["session"]) { adopt(next) }
-        case "runtime.state.updated":
-            if let next = RemoteRuntimeState(payload["state"]), next.agentId == (meta?.agentId ?? next.agentId),
-               next.updatedSeq >= (state?.updatedSeq ?? 0) { state = next }
-        case "runtime.capability.updated":
-            capabilities = RemoteCapabilities(payload["capabilitySet"])
-        case "timeline.item_created", "timeline.item_updated":
-            if let item = RemoteItem(payload["item"]) { merge([item], history: false) }
-        case "timeline.snapshot":
-            items = []
-            hasOlder = false
-            merge(payload["items"].array.compactMap(RemoteItem.init), history: false)
-        case "runtime.notice.snapshot":
-            notices = payload["notices"].array.compactMap(RemoteNotice.init)
-            settleAnswers()
-        case "runtime.notice.updated":
-            guard let notice = RemoteNotice(payload["notice"]), notice.sessionId == id else { break }
-            if let index = notices.firstIndex(where: { $0.id == notice.id }) {
-                if notice.revision >= notices[index].revision { notices[index] = notice }
-            } else {
-                notices.append(notice)
-            }
-            settleAnswers()
-        case "runtime.catalog.updated":
-            catalog = nil
-            commands = []
-        case "session.subscribed", "session.refetch_required":
-            return
-        default:
-            break
-        }
-        advance(event["cursor"].string)
-        if durable, !eventId.isEmpty {
-            seen.insert(eventId)
-            seenOrder.append(eventId)
-            if seenOrder.count > 2048 { seen.remove(seenOrder.removeFirst()) }
-        }
-    }
-
-    /// Fill in what the channel may have missed, then re-read the live facts.
-    private func reconcile(_ client: RemoteClient) async throws {
-        let value = try await client.get("\(path)/events", query: ["after": cursor])
-        if value["snapshotRequired"].bool == true {
-            try await loadSnapshot(client)
-        } else {
-            for event in value["events"].array.sorted(by: { ($0["sequence"].int ?? 0) < ($1["sequence"].int ?? 0) }) { apply(event) }
-            advance(value["nextCursor"].string)
-        }
-        // What was read before holds while it is read again: a gap in the channel's numbering
-        // (the server folds and skips events, so they are common) must not take the composer
-        // away for the time of a few requests. A lost channel or an offline computer does.
-        if !online { fresh = false }
-        if online {
-            let started = Date().timeIntervalSince1970
-            async let stateValue = client.get("\(path)/runtime/state")
-            async let capabilityValue = client.get("\(path)/runtime/capabilities")
-            async let noticeValue = client.get("\(path)/runtime/notices")
-            let (liveState, liveCapabilities, liveNotices) = try await (stateValue, capabilityValue, noticeValue)
-            if let next = RemoteRuntimeState(liveState["state"]) { state = next }
-            capabilities = RemoteCapabilities(liveCapabilities["capabilitySet"])
-            notices = liveNotices["notices"].array.compactMap(RemoteNotice.init)
-            barrier = started
-            fresh = true
-            settleAnswers()
-            if capabilities.allows("session.plan_review"), let value = try? await client.get("\(path)/planning") {
-                plan = RemotePlan(value)
-            } else {
-                plan = nil
-            }
-        }
-        rebuild()
-    }
-
-    /// The list's own reading of this session (it follows every session of the account).
+    /// The list's own reading of this session.
     func apply(meta next: RemoteSession) {
-        guard next.updatedSeq >= (meta?.updatedSeq ?? 0), next != meta else { return }
-        let cameOnline = next.deviceOnline && !online
-        adopt(next)
-        queueRebuild()
-        // The device is back: the channel has to be read again from its side.
-        if cameOnline, run != nil {
-            stop()
+        if next != meta { meta = next }
+        follow(online: next.deviceOnline)
+    }
+
+    /// The computer came or went. A session the list does not (yet) have is told as well: it may have
+    /// been opened from a link while the computer was off.
+    func follow(online: Bool) {
+        if !online, run != nil { stop() } else if online, run == nil, !suspended {
+            if case .failed = link { return }
             start()
         }
     }
 
-    private func adopt(_ next: RemoteSession) {
-        let changedAgent = meta.map { $0.agentId != next.agentId } ?? false
-        meta = next
-        if !next.deviceOnline || changedAgent {
-            fresh = false
-            catalog = nil
-            commands = []
+    // MARK: Beside the conversation
+
+    /// The to-do list, and the plans requests are about: the stream only says that they changed.
+    private func readDocuments() {
+        let list = slots.last { $0.kind == .checklist }
+        if list == nil, !todos.isEmpty { todos = [] }
+        var wanted = [list].compactMap { $0 }
+        for request in requests { if let slot = slot(request.slotId), slot.kind == .document { wanted.append(slot) } }
+        for slot in wanted where slotReads[slot.id] != slot.updated + slot.status {
+            let state = slot.updated + slot.status
+            slotReads[slot.id] = state
+            Task { [weak self] in
+                guard let self, let value = try? await self.links?.call(self.deviceId, RemoteService.sessions, "get_slot", ["session_id": .string(self.own), "slot_id": .string(slot.id)]) else {
+                    self?.slotReads[slot.id] = nil
+                    return
+                }
+                guard self.slotReads[slot.id] == state else { return }
+                let snapshot = value["snapshot"].isNull ? value : value["snapshot"]
+                if slot.kind == .checklist { self.todos = snapshot["entries"].array.compactMap(RemoteTodo.init) } else {
+                    self.documents[slot.id] = snapshot["content"].string ?? ""
+                }
+            }
         }
     }
 
-    private func settleAnswers() {
-        // Still open on the server: the answer is on its way. Anything else is the agent's own word.
-        answering.formIntersection(notices.filter { $0.status == "open" }.map(\.id))
+    /// The output of a command left running.
+    func log(_ slot: RemoteSlot) async throws -> (text: String, exit: Int?) {
+        guard let links else { throw RemoteError.unreadable }
+        let value = try await links.call(deviceId, RemoteService.sessions, "get_slot", ["session_id": .string(own), "slot_id": .string(slot.id)])
+        let snapshot = value["snapshot"].isNull ? value : value["snapshot"]
+        return (snapshot["text"].string ?? "", snapshot["exit_code"].int)
+    }
+
+    /// Follows a subagent's own timeline until the page that asked goes away.
+    func follow(slot id: String, _ show: @escaping @MainActor ([RemoteRow], RemoteSlot?) -> Void) async throws {
+        guard let links else { return }
+        var conversation = RemoteConversation(), builder = RemoteTimelineBuilder()
+        for try await event in try await links.stream(deviceId, RemoteService.sessions, "watch_slot", ["session_id": .string(own), "slot_id": .string(id), "max_turns": 20]) {
+            guard !conversation.apply(event).isEmpty else { continue }
+            show(builder.rows(conversation), conversation.slots.first { $0.id == id })
+        }
     }
 
     // MARK: Records
 
-    private func merge(_ incoming: [RemoteItem], history: Bool) {
-        let start = items.first?.orderSeq ?? 0
-        for item in incoming where item.sessionId == id {
-            if let index = items.lastIndex(where: { $0.id == item.id }) {
-                guard items[index].yields(to: item) else { continue }
-                if items[index].orderSeq == item.orderSeq { items[index] = item; continue }
-                items.remove(at: index)
-            } else if !history, hasOlder, item.orderSeq < start {
-                continue // Recovery must not bring back rows from before the loaded window.
-            }
-            items.insert(item, at: position(of: item))
-        }
-        // Only the live end is bounded: what the reader paged back to stays.
-        if !history, items.count > Self.windowLimit {
-            items.removeFirst(items.count - Self.windowLimit)
-            hasOlder = true
-        }
-    }
-
-    private func position(of item: RemoteItem) -> Int {
-        var low = 0, high = items.count
-        while low < high {
-            let mid = (low + high) / 2
-            if (items[mid].orderSeq, items[mid].id) < (item.orderSeq, item.id) { low = mid + 1 } else { high = mid }
-        }
-        return low
-    }
-
-    /// Streamed frames come in bursts: the rows are rebuilt once per pass of the main queue.
+    /// Streamed events come in bursts: the rows are rebuilt once per pass of the main queue.
     private func queueRebuild() {
         guard !rebuildQueued else { return }
         rebuildQueued = true
@@ -514,32 +414,26 @@ final class RemoteSessionModel: Identifiable {
     }
 
     private func rebuild() {
-        let echoed = RemoteTimelineBuilder.echoed(items)
-        let users = items.filter { $0.role == "user" && $0.type == "message" }
-        pending.removeAll { message in
-            if echoed.contains(message.id) { return true }
-            // An agent that does not echo the id: the same words, written after they were sent.
-            guard message.delivery == .accepted else { return false }
-            return users.contains { ($0.createdAt ?? .distantPast) > message.sentAt.addingTimeInterval(-5)
-                && ($0.content["text"].string ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == message.text }
-        }
-        let next = builder.rows(items: items, busy: busy, pending: pending)
+        let echoed = RemoteTimelineBuilder.echoed(conversation)
+        if pending.contains(where: { echoed.contains($0.id) }) { pending.removeAll { echoed.contains($0.id) } }
+        if queued != conversation.queued { queued = conversation.queued }
+        if hasOlder != conversation.hasOlder { hasOlder = conversation.hasOlder }
+        let running = conversation.turns.last?.running ?? false
+        if recordsBusy != running { recordsBusy = running }
+        let next = builder.rows(conversation, pending: pending)
         if next != rows { rows = next }
     }
 
     func loadOlder() async {
-        guard hasOlder, !loadingOlder, let client, let before = items.first?.orderSeq else { return }
+        guard hasOlder, !loadingOlder, current, let links, let before = conversation.turns.first?.seq else { return }
         loadingOlder = true
         defer { loadingOlder = false }
         do {
-            let value = try await client.get("\(path)/timeline", query: ["mode": "history", "beforeOrderSeq": String(before), "limit": "100"])
-            guard value["sessionId"].string == id else { return }
-            merge(value["items"].array.compactMap(RemoteItem.init), history: true)
-            hasOlder = value["hasMore"].bool ?? false
-            rebuild()
-        } catch {
-            report(error)
-        }
+            let value = try await links.call(deviceId, RemoteService.sessions, "get_timeline", [
+                "session_id": .string(own), "epoch": .string(conversation.epoch), "before_turn_seq": .number(Double(before)), "max_turns": 12,
+            ])
+            if conversation.prepend(value) { rebuild() }
+        } catch { report(error) }
     }
 
     // MARK: Actions
@@ -549,19 +443,18 @@ final class RemoteSessionModel: Identifiable {
         if failure.kind != .cancelled { error = failure.message }
     }
 
-    /// `{ok, result: {ok}?, error?}`: the server took it and the agent did not refuse it.
-    private func accepted(_ value: JSON) throws {
-        guard value["ok"].bool != false, value["result"]["ok"].bool != false else {
-            throw RemoteError(kind: .rejected, code: value["error"]["code"].string,
-                              message: value["error"]["message"].string ?? String(localized: "智能体没有接受这次操作"))
-        }
+    private func call(_ method: String, _ fields: [String: JSON], again: Bool = false) async throws -> JSON {
+        guard let links else { throw RemoteError.unreadable }
+        var request = fields
+        request["session_id"] = .string(own)
+        return try await links.call(deviceId, RemoteService.sessions, method, .object(request), again: again)
     }
 
-    private func act(_ work: (RemoteClient) async throws -> Void) async -> Bool {
-        guard !working, let client else { return false }
+    private func act(_ work: () async throws -> Void) async -> Bool {
+        guard !working else { return false }
         working = true
         defer { working = false }
-        do { try await work(client); return true } catch { report(error); return false }
+        do { try await work(); return true } catch { report(error); return false }
     }
 
     /// Quote text from the conversation into the draft; the same text twice stays one quote.
@@ -578,74 +471,78 @@ final class RemoteSessionModel: Identifiable {
 
     /// Send the draft: a slash command the agent offers runs as one, anything else is a message.
     /// A command leaves the quotes where they are, for the message after it.
-    func send() async {
+    func send(_ wish: Delivery = .auto) async {
         let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let sentQuotes = quotes
         let text = MessageQuotes.compose(quotes: sentQuotes, text: typed)
         let files = attachments
-        guard !text.isEmpty || !files.isEmpty, let client else { return }
+        let named = RemoteMentions.present(mentions, in: typed)
+        guard !text.isEmpty || !files.isEmpty, let links else { return }
+        var invocation: JSON = .null
         if files.isEmpty, let slash = RemoteSlash(typed), slash.commandLike, !slash.command.isEmpty, canCommand {
             if commands.isEmpty { await loadCommands() }
-            if let command = commands.first(where: { ([$0.id] + $0.aliases).contains { $0.lowercased() == slash.command } }) {
-                await run(command, slash: slash, raw: typed)
-                return
+            if let command = commands.first(where: { $0.name.lowercased() == slash.command }) {
+                let arguments = slash.rest.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let reason = command.disabledReason { error = reason; return }
+                if command.arguments == "required", arguments.isEmpty { error = String(localized: "这条指令要带参数"); return }
+                if command.action { await run(command, arguments: arguments, raw: typed); return }
+                invocation = .object(["id": .string(command.id), "name": .string(command.name), "args": .string(arguments)].filter { $0.value != "" })
             }
         }
         let waits = !canSend && sendWaits
         guard canSend || waits else { error = sendBlock ?? String(localized: "这个会话暂时不能接收消息"); return }
-        let message = RemotePendingMessage(id: UUID().uuidString, text: text, attachments: files)
+        // The computer drops a second copy of the same id, so a send may be made again after a drop.
+        let message = RemotePendingMessage(id: UUID().uuidString.lowercased(), text: text, attachments: files)
         pending.append(message)
         draft = ""
         quotes = []
         attachments = []
+        mentions = []
         rebuild()
         if waits {
             // Until the channel is back, or the drop has lasted long enough to be said.
             while sendWaits, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
             guard canSend else {
                 pending.removeAll { $0.id == message.id }
-                restore(typed, quotes: sentQuotes, files: files)
+                restore(typed, quotes: sentQuotes, files: files, mentions: named)
                 // The words are back in the input and the title says the rest: a mention is enough.
                 notice = sendBlock ?? String(localized: "连接还没恢复，消息没有发出去")
                 rebuild()
                 return
             }
         }
-        func settle(_ delivery: RemotePendingMessage.Delivery) {
-            guard let index = pending.firstIndex(where: { $0.id == message.id }) else { return }
-            pending[index].delivery = delivery
-            rebuild()
-        }
+        let delivery: Delivery = !busy ? .auto : wish == .queue && canQueue ? .queue : canSteer ? .steer : canQueue ? .queue : .auto
         var submitted = false
         do {
-            var fileIds: [JSON] = []
-            if !files.isEmpty {
-                let uploaded = try await client.upload("\(path)/attachments", files: files)
-                fileIds = uploaded["attachments"].array.compactMap { $0["fileId"].string }.map { ["fileId": .string($0)] }
+            let words = named.isEmpty ? text : RemoteMentions.compile(text, named, here: deviceId, chinese: AppLanguage.code.hasPrefix("zh"))
+            var parts: [JSON] = text.isEmpty ? [] : [["type": "text", "text": .string(words)]]
+            for file in files {
+                parts.append(try await RemoteAttachmentUpload.send(file, to: deviceId, session: own))
             }
             submitted = true
-            let value = try await client.post(steers ? "\(path)/runtime/steer" : "\(path)/runtime/messages", [
-                "content": .string(text), "attachments": .array(fileIds), "clientMessageId": .string(message.id),
-            ])
-            try accepted(value)
-            settle(.accepted)
+            var request: [String: JSON] = ["client_msg_id": .string(message.id), "parts": .array(parts), "delivery": .string(delivery.rawValue)]
+            if !invocation.isNull { request["command"] = invocation }
+            _ = try await call("send", request, again: true)
+            if let index = pending.firstIndex(where: { $0.id == message.id }) { pending[index].delivery = .accepted; rebuild() }
+            RemoteStats.record("send", ["agent": RemoteStats.agent(meta?.agentType ?? ""), "files": .number(Double(files.count)), "mentions": .number(Double(named.count)), "delivery": .string(delivery.rawValue)])
         } catch {
             let failure = RemoteError(error)
             if !submitted || failure.definite {
                 // It did not go: the words come back to the input, unless something new is being typed.
                 pending.removeAll { $0.id == message.id }
-                restore(typed, quotes: sentQuotes, files: files)
-                self.error = failure.message
-                rebuild()
-            } else {
-                settle(.uncertain(failure.message))
+                restore(typed, quotes: sentQuotes, files: files, mentions: named)
+                if failure.kind != .cancelled { self.error = failure.message }
+            } else if let index = pending.firstIndex(where: { $0.id == message.id }) {
+                pending[index].delivery = .uncertain(failure.message)
             }
+            rebuild()
         }
     }
 
     /// A message that did not go comes back to the input, unless something new is being written there.
-    private func restore(_ typed: String, quotes sentQuotes: [String], files: [RemoteUpload]) {
+    private func restore(_ typed: String, quotes sentQuotes: [String], files: [RemoteUpload], mentions named: [RemoteMention]) {
         guard draft.isEmpty, attachments.isEmpty, quotes.isEmpty else { return }
+        mentions = named
         draft = typed
         quotes = sentQuotes
         attachments = files
@@ -653,118 +550,105 @@ final class RemoteSessionModel: Identifiable {
 
     /// Drop a message whose delivery could not be confirmed.
     func dismiss(pending id: String) {
-        let message = id.hasPrefix("pending-") ? String(id.dropFirst(8)) : id
-        pending.removeAll { $0.id == message }
+        pending.removeAll { $0.id == id }
         rebuild()
     }
 
-    func interrupt() async {
-        _ = await act { client in try self.accepted(try await client.post("\(self.path)/runtime/interrupt")) }
+    private func queuedMessage(_ id: String) -> RemoteQueued? { queued.first { ($0.clientId ?? $0.id) == id } }
+
+    /// Take a waiting message back; `edit` puts its words in the input again.
+    func withdraw(queued id: String, edit: Bool) async {
+        guard let message = queuedMessage(id) else { return }
+        do {
+            _ = try await call("cancel_queued", ["queue_id": .string(message.id)], again: true)
+            if edit, draft.isEmpty { draft = message.text; mentions = message.mentions; quoteRequest += 1 }
+        } catch { report(error) }
     }
 
-    /// Take the session over from the agent's own client, or hand it back (read-only here).
-    func setTakeover(_ enabled: Bool) async {
-        let done = await act { client in
-            let value = enabled ? try await client.post("\(self.path)/takeover") : try await client.delete("\(self.path)/takeover")
-            self.store?.upsert(value["session"])
-            if let next = RemoteSession(value["session"]) { self.adopt(next) }
-            self.fresh = false
-        }
-        if done, let client { try? await reconcile(client) }
+    /// Send a waiting message now: into the running turn where the agent takes it, else by stopping that turn.
+    func promote(queued id: String) async {
+        guard let message = queuedMessage(id) else { return }
+        do { _ = try await call("promote_queued", ["queue_id": .string(message.id), "mode": .string(canSteer ? "steer" : "interrupt_and_send")]) } catch { report(error) }
+    }
+
+    func interrupt() async {
+        _ = await act { _ = try await self.call("interrupt", [:]) }
+    }
+
+    /// Stops a subagent or a command left running, not the session.
+    func interrupt(slot id: String) async {
+        do { _ = try await call("interrupt", ["slot_id": .string(id)]) } catch { report(error) }
     }
 
     /// Answer a request with one of its actions.
-    func respond(_ notice: RemoteNotice, action: String, input: JSON? = nil) async -> Bool {
-        var body: [String: JSON] = ["actionId": .string(action)]
-        if let input { body["input"] = input }
-        answering.insert(notice.id)
-        let done = await act { client in
-            try self.accepted(try await client.post("\(self.path)/runtime/notices/\(RemoteClient.encode(notice.id))/respond", .object(body)))
-        }
-        if !done { answering.remove(notice.id); return false }
-        // Taken is not settled: the agent's own word follows over the channel.
-        if let client { try? await reconcile(client) }
-        return true
-    }
-
-    func respond(plan: RemotePlan, action: String, feedback: String = "") async -> Bool {
-        await act { client in
-            var body: [String: JSON] = [
-                "command": .string(action), "operationId": .string(UUID().uuidString), "attachments": [],
-                "reviewId": .string(plan.reviewId), "planId": .string(plan.planId), "planRevision": .number(Double(plan.revision)),
-                "contentHash": .string(plan.contentHash), "epoch": .string(plan.epoch),
-            ]
-            if !feedback.isEmpty { body["feedback"] = .string(feedback) }
-            let value = try await client.post("\(self.path)/planning", .object(body))
-            guard value["ok"].bool == true else {
-                throw RemoteError(kind: .rejected, message: value["message"].string ?? String(localized: "计划的回应没有被确认，请刷新后再试"))
-            }
-            self.plan = RemotePlan(value["state"])
+    func respond(_ request: RemoteRequest, action: String, input: JSON? = nil) async -> Bool {
+        guard !answering.contains(request.id) else { return false }
+        var fields: [String: JSON] = ["interaction_id": .string(request.id), "action_id": .string(action)]
+        if let input { fields["input"] = input }
+        answering.insert(request.id)
+        do {
+            _ = try await call("interact", fields)
+            RemoteStats.record("answer", ["kind": request.isApproval ? "approval" : "question"])
+            return true
+        } catch {
+            answering.remove(request.id)
+            let failure = RemoteError(error)
+            // Answered on the computer or another phone meanwhile: the stream takes it away.
+            if failure.code == "interaction_closed" { notice = String(localized: "这个请求已经在别处回应过了") } else { report(failure) }
+            return false
         }
     }
 
     // MARK: Model, permission and commands
 
-    func loadCatalog(force: Bool = false) async {
-        guard current, force || catalog == nil, let client else { return }
-        var next = RemoteCatalog()
-        do {
-            if capabilities.allows("catalog.model") {
-                next.models = try await client.get("\(path)/runtime/catalogs/model")["catalog"]["models"].array.compactMap(RemoteModelOption.init)
-            }
-            if capabilities.allows("catalog.permission") {
-                next.permissions = try await client.get("\(path)/runtime/catalogs/permission")["catalog"]["permissions"].array.compactMap(RemoteOption.init)
-            }
-            catalog = next
-        } catch {
-            report(error)
+    /// Change a setting; it shows at once and is taken back if the agent does not accept it.
+    func select(_ selection: RemoteSelection, _ option: String?) async {
+        guard let index = selections.firstIndex(where: { $0.id == selection.id }) else { return }
+        let before = selections
+        let value = selections[index].value(picking: option)
+        selections[index].pick(option)
+        let done = await act {
+            let value = try await self.call("set_selections", ["values": .object([selection.id: value])], again: true)
+            let next = value["selections"].array.compactMap(RemoteSelection.init)
+            if !next.isEmpty { self.selections = next }
         }
-    }
-
-    /// `scope` is `model` (a level's id where the model has levels) or `permission`.
-    func select(_ scope: String, _ selection: String) async {
-        let done = await act { client in
-            let value = try await client.patch("\(self.path)/runtime/selections", ["selections": [scope: .string(selection)]])
-            guard value["ok"].bool == true else {
-                throw RemoteError(kind: .rejected, message: value["connectorResult"]["error"]["message"].string ?? String(localized: "智能体没有接受这个选项"))
-            }
-            if let next = RemoteRuntimeState(value["state"]) { self.state = next }
-        }
-        if done { await loadCatalog(force: true) }
+        if !done { selections = before }
     }
 
     func loadCommands() async {
-        guard canCommand, let client else { return }
-        if let value = try? await client.get("\(path)/runtime/commands") {
-            commands = value["commands"].array.compactMap(RemoteCommand.init)
-        }
+        guard current else { return }
+        if let value = try? await call("get_commands", [:], again: true) { commands = value["commands"].array.compactMap(RemoteCommand.init) }
     }
 
-    /// Commands the draft's `/…` could be, while it is still only the command's name.
-    func suggestions(for text: String) -> [RemoteCommand] {
-        guard let slash = RemoteSlash(text), slash.commandLike, slash.rest.isEmpty, !slash.multiline else { return [] }
-        return commands.filter { $0.matches(slash.command) }
-    }
-
-    private func run(_ command: RemoteCommand, slash: RemoteSlash, raw: String) async {
-        guard command.enabled else { error = command.disabledReason ?? String(localized: "这个会话暂时无法使用这条指令"); return }
-        guard takeover else { error = String(localized: "接管后才能执行指令"); return }
-        if command.selector != nil { optionsRequest += 1; draft = ""; return }
-        guard command.runs(in: status) else { error = String(localized: "智能体正忙，暂时不能执行这条指令"); return }
-        if slash.multiline, !command.multiline { error = String(localized: "这条指令不支持多行输入"); return }
-        let rest = slash.rest.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !rest.isEmpty, !command.takesArguments { error = String(localized: "这条指令不接受参数"); return }
-        let arguments: [JSON] = rest.isEmpty ? [] : command.wholeArgument
-            ? [.string(slash.rest.first?.isWhitespace == true ? String(slash.rest.dropFirst()) : slash.rest)]
-            : rest.split(whereSeparator: \.isWhitespace).map { .string(String($0)) }
-        let done = await act { client in
-            let value = try await client.post("\(self.path)/runtime/commands", ["command": .string(command.id), "args": .array(arguments), "raw": .string(raw)])
-            self.store?.upsert(value["session"])
-            guard value["ok"].bool == true else {
-                throw RemoteError(kind: .rejected, code: value["code"].string, message: value["message"].string ?? String(localized: "指令没有执行"))
-            }
+    private func run(_ command: RemoteCommand, arguments: String, raw: String) async {
+        let done = await act {
+            var fields: [String: JSON] = ["command_id": .string(command.id)]
+            if !arguments.isEmpty { fields["args"] = .string(arguments) }
+            let value = try await self.call("run_command", fields)
+            if let said = value["notice"].string, !said.isEmpty { self.reply = said }
         }
         if done, draft.trimmingCharacters(in: .whitespacesAndNewlines) == raw { draft = "" }
+    }
+
+    func run(_ action: RemoteSessionAction, input: String? = nil) async {
+        _ = await act {
+            var fields: [String: JSON] = ["action_id": .string(action.id)]
+            if let input { fields["input"] = .string(input) }
+            let value = try await self.call("run_action", fields)
+            if let said = value["notice"].string, !said.isEmpty { self.reply = said }
+            if !value["created_session"].isNull { self.opened = self.store?.upsert(value["created_session"], of: self.deviceId)?.id }
+        }
+    }
+
+    /// A copy of the session, up to a turn or whole, that goes its own way from there.
+    func fork(upTo turn: String? = nil) async {
+        _ = await act {
+            var fields: [String: JSON] = [:]
+            if let turn { fields["upto_turn_id"] = .string(turn) }
+            let value = try await self.call("fork", fields)
+            guard let session = self.store?.upsert(value["session"], of: self.deviceId) else { throw RemoteError.unreadable }
+            self.opened = session.id
+        }
     }
 }
 

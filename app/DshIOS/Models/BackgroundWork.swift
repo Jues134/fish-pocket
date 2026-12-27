@@ -33,7 +33,7 @@ struct ChatAppLink: Identifiable, Hashable {
 extension AppModel {
     /// This engine's running sessions, folded into the place each belongs to.
     var runningWork: [RunningWork] {
-        let running = sessions.values.filter(\.running)
+        let running = sessions.values.filter { $0.running && !botTeam.isStandIn(session: $0.id) }
         guard !running.isEmpty else { return [] }
         var found: [RunningWork.Place: Date] = [:]
         for session in running {
@@ -94,7 +94,7 @@ extension AppModel {
     /// Something on the 活动 tab needs the engine to keep running while the app is away.
     var keepsAppAlive: Bool {
         sessions.values.contains(where: \.running) || !liveJobs.isEmpty || scheduleCatalog.contains(where: ScheduleRule.isArmed)
-            || !chatAppLinks.isEmpty || MiniAppBackground.shared.keepsAppAlive
+            || !chatAppLinks.isEmpty || MiniAppBackground.shared.keepsAppAlive || RemoteHost.shared.keepsAppAlive
     }
 
     /// Beside the 保持运行 switch while chat apps are connected: what the switch means for them.

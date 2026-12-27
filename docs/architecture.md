@@ -119,5 +119,7 @@ Mini App 能带主屏幕小组件，是应用文件夹里的一个 JSX 文件，
 本机的会话和文件留在设备上。下面这些连接只在用户自己配置或登录之后才有。
 
 <p align="center">
-  <img src="assets/architecture/external.svg" width="100%" alt="对外连接：App 连 Agents Anywhere、火山引擎和 Fish Pocket 服务；引擎连模型服务商、Fish Pocket 服务、连接器和本机的 iCTRL">
+  <img src="assets/architecture/external.svg" width="100%" alt="对外连接：App 连 Agents Anywhere、火山引擎和 Fish Pocket 服务；引擎连模型服务商、Fish Pocket 服务、连接器、本机的 iCTRL 和来控制本机的电脑">
 </p>
+
+「来控制本机的电脑」是远程控制反过来用（默认关）：插件 `ios-phone-host` 开一个单独的 worker 线程，主动连到 Agents Anywhere 的服务器，把本机的会话端到端加密地给用户配对过的电脑看和操作。线程只经本机 HTTP 接口用引擎，它卡住、崩掉或连不上，引擎和 App 照常。

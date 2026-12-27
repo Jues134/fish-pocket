@@ -7,6 +7,8 @@
 //
 // Names only, never what was written: a tool's name, and for `bash` the command when it is one of
 // the app's own or a common runtime (`cmd.git`, `cmd.device.calendar`); never its arguments.
+// A picture that was not made also counts by why, in a fixed word (`image.failed.<fish|own>.<cause>`:
+// no key, no balance, refused by moderation…, image-failures.mjs), never the message.
 // Counts only while the app says the statistics are on: off, nothing is counted and the totals go.
 //
 // GET /api/ios-telemetry?enabled=1 answers `{counts: {name: n}}` and starts over from zero (the
@@ -15,6 +17,7 @@
 // its worker now and then, and an automation may run long before the app next looks.
 import fs from 'node:fs';
 import path from 'node:path';
+import { failureMessages, imageFailure, IMAGE_TOOLS, onFishPocket } from './image-failures.mjs';
 
 const ROUTE = '/api/ios-telemetry';
 const FILE = 'telemetry-counts.json';
@@ -79,6 +82,18 @@ export function turnCounter(reason) {
   return `turn.${typeof kind === 'string' && NAME.test(kind) ? kind : 'ended'}`;
 }
 
+/** `args` as an object, or nothing when it is not JSON. */
+function parsed(args) {
+  try {
+    return typeof args === 'string' ? JSON.parse(args) : args;
+  } catch {
+    return undefined;
+  }
+}
+
+const textOf = (message) => (Array.isArray(message?.content) ? message.content : [message?.content])
+  .map((part) => (typeof part === 'string' ? part : part?.type === 'text' ? part.text ?? '' : '')).join('\n');
+
 /** Sources that start a turn of their own; any other message (a hidden note, an answer to the
  * agent's own question) answers the turn already under way and keeps what started it. */
 const STARTERS = new Set([
@@ -86,7 +101,8 @@ const STARTERS = new Set([
   'tool-jobs', 'cordis-host-runner', 'api',
 ]);
 
-/** What started a turn, from the message it answers: the app (`fp:` request ids), a chat app
+/** What started a turn, from the message it answers: the app (`fp:` request ids), the user's
+ * computer through ios-phone-host (`remote` in such an id), a chat app
  * through DS Bot (`im:`), the Bot API (`api:`), another client (the web UI), an automation, a
  * group passing a message to a member, the rest of DS Bot's relays, the quiet call's nudge. */
 export function starter(source) {
@@ -94,7 +110,7 @@ export function starter(source) {
   if (!STARTERS.has(kind)) return undefined;
   if (kind === 'user') {
     const id = typeof source.rpcId === 'string' ? source.rpcId : '';
-    if (id.startsWith('fp:')) return 'app';
+    if (id.startsWith('fp:')) return id.split(':')[2] === 'remote' ? 'remote' : 'app';
     if (id.startsWith('im:')) return 'im';
     if (id.startsWith('api:')) return 'api';
     return 'web';
@@ -168,6 +184,15 @@ export default class IosTelemetry {
       return state;
     };
 
+    /** The image plugin's settings now: which provider a call that names none goes to. */
+    const imageSettings = () => {
+      try {
+        return ctx.get?.('settings')?.describe?.({ redactSecrets: true })?.find((entry) => entry.ns === 'image-gen')?.value;
+      } catch {
+        return undefined;
+      }
+    };
+
     ctx.on('session/event', (session, event) => {
       if (!counts.enabled || !event) return;
       const state = stateOf(session);
@@ -188,15 +213,25 @@ export default class IosTelemetry {
           state.answered = true;
           const keys = toolCounters(event.data?.name, event.data?.arguments);
           for (const key of keys) counts.add(key);
-          if (event.data?.callId) state.calls.set(event.data.callId, keys[0]);
+          if (event.data?.callId) {
+            const tool = keys[0].slice('tool.'.length);
+            state.calls.set(event.data.callId, { key: keys[0], image: IMAGE_TOOLS.has(tool) ? { tool, args: parsed(event.data?.arguments) } : undefined });
+          }
           break;
         }
         case 'tool/result': {
           const message = event.data?.message;
           const id = message?.toolCallId;
-          const key = state.calls.get(id) ?? (message?.toolName ? toolCounters(message.toolName)[0] : undefined);
+          const call = state.calls.get(id);
+          const key = call?.key ?? (message?.toolName ? toolCounters(message.toolName)[0] : undefined);
           state.calls.delete(id);
-          if (key && (message?.isError || event.data?.error)) counts.add(`${key}.error`);
+          const failed = Boolean(message?.isError || event.data?.error);
+          if (key && failed) counts.add(`${key}.error`);
+          if (call?.image) {
+            const messages = failureMessages(call.image.tool, textOf(message), failed);
+            const line = messages.length && onFishPocket(call.image.args, imageSettings()) ? 'fish' : 'own';
+            for (const text of messages) counts.add(`image.failed.${line}.${imageFailure(text)}`);
+          }
           break;
         }
         case 'turn/end': {

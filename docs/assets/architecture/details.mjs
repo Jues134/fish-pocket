@@ -364,20 +364,21 @@ function voice() {
 }
 
 function external() {
-  const aa = { x: 40, y: 64, w: 230, h: 64, kind: 'ext', title: 'Agents Anywhere 服务器', lines: ['远程控制：管电脑上的 Agent'] };
+  const aa = { x: 40, y: 64, w: 230, h: 64, kind: 'ext', title: '电脑上的 Agents Anywhere', lines: ['远程控制：经它的服务器，或同网直连'] };
   const volc = { x: 40, y: 148, w: 230, h: 64, kind: 'ext', title: '火山引擎', lines: ['语音（用自己的 Key 时）'] };
   const fp = { x: 40, y: 264, w: 230, h: 82, kind: 'ext', title: 'Fish Pocket 服务（可选）', lines: ['App：登录 · 购买 · 语音 · 连接器清单', '引擎：模型线路 · 生图 · 审核'] };
   const app = { x: 340, y: 64, w: 220, h: 160, kind: 'app', title: 'App' };
-  const engine = { x: 340, y: 256, w: 220, h: 180, kind: 'eng', title: '引擎' };
+  const engine = { x: 340, y: 256, w: 220, h: 242, kind: 'eng', title: '引擎' };
   const models = { x: 630, y: 256, w: 230, h: 56, kind: 'ext', title: '模型服务商', lines: ['DeepSeek 账号 · 自己的 API Key'] };
   const mcp = { x: 630, y: 318, w: 230, h: 56, kind: 'ext', title: '连接器', lines: ['GitHub · Notion 等（MCP）'] };
   const ictrl = { x: 630, y: 380, w: 230, h: 56, kind: 'ext', title: 'iCTRL', lines: ['另一个 App · 127.0.0.1:8200'] };
+  const own = { x: 630, y: 442, w: 230, h: 56, kind: 'ext', title: '来控制本机的电脑', lines: ['经 Agents Anywhere，默认关'] };
   const level = (from, to) => (to.y + to.h / 2 - from.y) / from.h;
   return {
-    h: 470,
-    label: '对外连接：App 连 Agents Anywhere、火山引擎和 Fish Pocket 服务；引擎连模型服务商、Fish Pocket 服务、连接器和本机的 iCTRL',
-    groups: [{ x: 310, y: 20, w: 280, h: 432, title: '手机上的 Fish Pocket' }],
-    boxes: [aa, volc, fp, app, engine, models, mcp, ictrl],
+    h: 532,
+    label: '对外连接：App 连 Agents Anywhere、火山引擎和 Fish Pocket 服务；引擎连模型服务商、Fish Pocket 服务、连接器、本机的 iCTRL 和来控制本机的电脑',
+    groups: [{ x: 310, y: 20, w: 280, h: 494, title: '手机上的 Fish Pocket' }],
+    boxes: [aa, volc, fp, app, engine, models, mcp, ictrl, own],
     edges: [
       edge(app, aa, { from: 'l', to: 'r', fromAt: level(app, aa) }),
       edge(app, volc, { from: 'l', to: 'r', fromAt: level(app, volc) }),
@@ -386,6 +387,7 @@ function external() {
       edge(engine, models, { from: 'r', to: 'l', fromAt: level(engine, models) }),
       edge(engine, mcp, { from: 'r', to: 'l', fromAt: level(engine, mcp) }),
       edge(engine, ictrl, { from: 'r', to: 'l', fromAt: level(engine, ictrl) }),
+      edge(engine, own, { from: 'r', to: 'l', fromAt: level(engine, own) }),
     ],
     notes: [{ x: 450, y: 245, anchor: 'middle', text: '本机会话和文件留在设备上' }],
   };

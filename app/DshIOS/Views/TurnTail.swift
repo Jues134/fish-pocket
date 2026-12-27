@@ -115,7 +115,7 @@ struct SelectTextSheet: View {
         NavigationStack {
             SelectableTextView(
                 text: markdown ? RenderedText.document(text, dark: colorScheme == .dark)
-                    : RenderedText.plain(text, .init(font: RenderedText.font(.body), color: UIColor(Palette.ink), lineSpacing: 4, dark: colorScheme == .dark)),
+                    : RenderedText.plain(text, .init(font: RenderedText.font(.body), color: UIColor(Palette.ink), lineSpacing: ReadingType.current.lineSpacing, dark: colorScheme == .dark)),
                 quote: quote.map { quote in { quote($0); dismiss() } }
             )
             .background(Palette.background)

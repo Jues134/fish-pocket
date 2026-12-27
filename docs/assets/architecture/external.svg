@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 470" role="img" aria-label="对外连接：App 连 Agents Anywhere、火山引擎和 Fish Pocket 服务；引擎连模型服务商、Fish Pocket 服务、连接器和本机的 iCTRL">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 532" role="img" aria-label="对外连接：App 连 Agents Anywhere、火山引擎和 Fish Pocket 服务；引擎连模型服务商、Fish Pocket 服务、连接器、本机的 iCTRL 和来控制本机的电脑">
 <style>text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei','Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
 <defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#59636e"/></marker><marker id="u" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9a6700"/></marker></defs>
-<rect width="900" height="470" fill="#ffffff"/>
-<rect x="310" y="20" width="280" height="432" rx="16" fill="none" stroke="#afb8c1" stroke-width="1.5" stroke-dasharray="6 6"/>
+<rect width="900" height="532" fill="#ffffff"/>
+<rect x="310" y="20" width="280" height="494" rx="16" fill="none" stroke="#afb8c1" stroke-width="1.5" stroke-dasharray="6 6"/>
 <text x="326" y="44" font-size="13" style="fill:#59636e">手机上的 Fish Pocket</text>
 <path d="M340.0 96.0L270.0 96.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
 <path d="M340.0 180.0L270.0 180.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
@@ -11,9 +11,10 @@
 <path d="M560.0 284.0L630.0 284.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
 <path d="M560.0 346.0L630.0 346.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
 <path d="M560.0 408.0L630.0 408.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M560.0 470.0L630.0 470.0" stroke="#59636e" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
 <g class="n"><rect x="40" y="64" width="230" height="64" rx="12" fill="none" stroke="#8c959f" stroke-width="1.5" stroke-dasharray="5 4"/>
-<text x="155.0" y="92.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">Agents Anywhere 服务器</text>
-<text x="155.0" y="113.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">远程控制：管电脑上的 Agent</text>
+<text x="155.0" y="92.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">电脑上的 Agents Anywhere</text>
+<text x="155.0" y="113.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">远程控制：经它的服务器，或同网直连</text>
 </g>
 <g class="n"><rect x="40" y="148" width="230" height="64" rx="12" fill="none" stroke="#8c959f" stroke-width="1.5" stroke-dasharray="5 4"/>
 <text x="155.0" y="176.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">火山引擎</text>
@@ -27,8 +28,8 @@
 <g class="n"><rect x="340" y="64" width="220" height="160" rx="12" fill="#0969da" stroke="none" stroke-width="1.5"/>
 <text x="450.0" y="149.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#ffffff">App</text>
 </g>
-<g class="n"><rect x="340" y="256" width="220" height="180" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
-<text x="450.0" y="351.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">引擎</text>
+<g class="n"><rect x="340" y="256" width="220" height="242" rx="12" fill="#ddf4ff" stroke="#54aeff" stroke-width="1.5"/>
+<text x="450.0" y="382.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">引擎</text>
 </g>
 <g class="n"><rect x="630" y="256" width="230" height="56" rx="12" fill="none" stroke="#8c959f" stroke-width="1.5" stroke-dasharray="5 4"/>
 <text x="745.0" y="280.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">模型服务商</text>
@@ -41,6 +42,10 @@
 <g class="n"><rect x="630" y="380" width="230" height="56" rx="12" fill="none" stroke="#8c959f" stroke-width="1.5" stroke-dasharray="5 4"/>
 <text x="745.0" y="404.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">iCTRL</text>
 <text x="745.0" y="425.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">另一个 App · 127.0.0.1:8200</text>
+</g>
+<g class="n"><rect x="630" y="442" width="230" height="56" rx="12" fill="none" stroke="#8c959f" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="745.0" y="466.0" text-anchor="middle" font-size="15" font-weight="600" style="fill:#1f2328">来控制本机的电脑</text>
+<text x="745.0" y="487.0" text-anchor="middle" font-size="12.5" style="fill:#59636e">经 Agents Anywhere，默认关</text>
 </g>
 <text x="450" y="245" text-anchor="middle" font-size="12.5" style="fill:#59636e">本机会话和文件留在设备上</text>
 </svg>

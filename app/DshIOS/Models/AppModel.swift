@@ -184,7 +184,7 @@ final class AppModel {
     /// a tap that seemed to do nothing.
     var sessionStarts = 0
     var startingSession: Bool { sessionStarts > 0 }
-    /// Start a session on a computer (the root view presents the sheet).
+    /// Start a session on a computer: the root view opens the new-session page there.
     var remoteSessionRequest: RemoteSessionTarget?
     /// Open the remote-control page: sign in, or the account's computers (the root view consumes it).
     var remoteRequest: UUID?
@@ -342,6 +342,8 @@ final class AppModel {
             for (name, amount) in value["counts"].object { if let amount = amount.int { counts[name] = amount } }
             return counts
         }
+        // Bots in the mainland edition wait for the Fish Pocket account (`Wellbeing.accessGate`).
+        Wellbeing.shared.attach(self)
         // While signed in, the service learns which account this install's statistics belong to.
         Telemetry.shared.account = { [weak self] in
             guard let account = self?.fishPocket, account.signedIn, let uid = account.user?.uid, !uid.isEmpty else { return nil }
@@ -381,6 +383,7 @@ final class AppModel {
             followMiniAppBackground()
             VoiceMessageSync.shared.attach(self)
             ConnectorsSync.shared.attach(self)
+            WellbeingSync.shared.attach(self)
             MinorChats.shared.attach(self)
             // Off screen the list keeps following the engine's events; the keeper only needs to
             // hear what is running now and then.
@@ -389,6 +392,8 @@ final class AppModel {
             WidgetSnapshotWriter.shared.attach(self)
             ShareTargetsWriter.shared.attach(self)
             RemotePresence.shared.attach(self)
+            RemoteHost.shared.attach(self)
+            followRemoteHost()
             WatchLink.shared.attach(self)
         } catch {
             lastError = error.localizedDescription
@@ -409,15 +414,19 @@ final class AppModel {
         // The Bot team's sessions (its Bots' chats, the groups and their members' hidden
         // sessions) live on the Bot pages.
         let team = botTeam.teamSessionIds
-        return members
-            .filter { includeArchived || !archived.contains($0.id) }
-            .filter { !$0.isSubagent && !$0.blank && !team.contains($0.id) }
-            .sorted { lhs, rhs in
-                let lp = pinned.firstIndex(of: lhs.id), rp = pinned.firstIndex(of: rhs.id)
-                if (lp != nil) != (rp != nil) { return lp != nil }
-                if let lp, let rp { return lp < rp }
-                return lhs.updatedAt > rhs.updatedAt
-            }
+        let kept = members.filter { (includeArchived || !archived.contains($0.id)) && !$0.isSubagent && !$0.blank && !team.contains($0.id) }
+        return inListOrder(kept)
+    }
+
+    /// Pinned first in their own order, then the latest; sorted by those alone (the list asks this of
+    /// every workspace at each redraw, and moving the sessions themselves about takes longer).
+    func inListOrder(_ sessions: [SessionSummary]) -> [SessionSummary] {
+        let rank = Dictionary(pinned.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let keys = sessions.map { (pin: rank[$0.id] ?? .max, at: $0.updatedAt) }
+        return keys.indices.sorted { a, b in
+            keys[a].pin != keys[b].pin ? keys[a].pin < keys[b].pin : keys[a].at > keys[b].at
+        }
+        .map { sessions[$0] }
     }
 
     func title(of id: String) -> String {
@@ -854,6 +863,16 @@ final class AppModel {
         guard ids != chatAppIds else { return }
         chatAppIds = ids
         reportRunning()
+    }
+
+    /// This phone being there for the user's computers changes what keeps the app alive.
+    private func followRemoteHost() {
+        withObservationTracking { _ = RemoteHost.shared.keepsAppAlive } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.followRemoteHost()
+                self?.reportRunning()
+            }
+        }
     }
 
     /// A Mini App's background script started or stopped changes what keeps the app alive.

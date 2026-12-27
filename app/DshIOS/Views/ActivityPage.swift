@@ -33,6 +33,8 @@ struct ActivityPage: View {
     @State private var nowPlaying = NowPlaying.shared
     @State private var playingOpen = false
     @State private var background = MiniAppBackground.shared
+    @State private var host = RemoteHost.shared
+    @State private var showingHost = false
 
     /// How many of a kind the page lists before the row to all of them.
     fileprivate static let first = 3
@@ -46,7 +48,7 @@ struct ActivityPage: View {
         let jobList = jobs.items(app.liveJobs)
         let inbox = app.botTeam.inbox
         let backgroundApps = background.apps
-        let holds = sessions > 0 || jobList.contains { !$0.over } || !schedules.isEmpty || !chatApps.isEmpty || background.keepsAppAlive
+        let holds = sessions > 0 || jobList.contains { !$0.over } || !schedules.isEmpty || !chatApps.isEmpty || background.keepsAppAlive || host.keepsAppAlive
         let listed = !backgroundApps.isEmpty || !inbox.isEmpty || nowPlaying.shown || !alarmList.isEmpty || !schedules.isEmpty || !browsers.isEmpty || !jobList.isEmpty
         List {
             Section {
@@ -184,6 +186,7 @@ struct ActivityPage: View {
         .inkTint()
         .navigationDestination(item: $output) { job in ActivityJobOutput(sessionId: job.owner ?? "", job: job) }
         .navigationDestination(isPresented: $showingChatApps) { BotIMPage() }
+        .navigationDestination(isPresented: $showingHost) { RemoteHostPage() }
         .sheet(isPresented: $playingOpen) { NowPlayingSheet() }
         .onChange(of: app.liveJobs) { old, new in jobs.follow(from: old, to: new) }
         .onAppear { jobs.wake(app.liveJobs) }
@@ -221,7 +224,7 @@ struct ActivityPage: View {
             } else {
                 (.paused, String(localized: "静音音频已关闭"))
             }
-        let chips = sessions > 0 || !chatApps.isEmpty || backgroundApps > 0
+        let chips = sessions > 0 || !chatApps.isEmpty || backgroundApps > 0 || host.online
         // The title alone sits level with the glyph; with chips under it, it starts at the glyph's top.
         return HStack(alignment: chips ? .top : .center, spacing: 16) {
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: glyph != .awake || reduceMotion)) { context in
@@ -239,6 +242,9 @@ struct ActivityPage: View {
                         }
                         if backgroundApps > 0 {
                             chip { Text("\(backgroundApps) 个 Mini App 在后台运行") }
+                        }
+                        if host.online {
+                            Button { showingHost = true } label: { chip { Text("电脑可以控制这台设备") } }.buttonStyle(.plain)
                         }
                         ForEach(chatApps) { link in
                             Button { showingChatApps = true } label: {

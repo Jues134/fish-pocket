@@ -273,6 +273,10 @@ final class MiniAppCompiler: @unchecked Sendable {
 
     /// Loads Sucrase ahead of the first app: parsing it takes a moment the user would see.
     func warmUp() {
+        // JavaScriptCore reads the whole environment the first time it is used. That has to be over
+        // before the engine's start writes to it on the main thread (`NodeEngine.start`): the two at
+        // once crashed the app as it opened, now and then.
+        _ = JSVirtualMachine()
         DispatchQueue.global(qos: .utility).async { [self] in
             lock.lock()
             defer { lock.unlock() }

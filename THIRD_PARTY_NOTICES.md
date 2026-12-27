@@ -36,11 +36,14 @@
 | [React](https://github.com/facebook/react)（`react`、`react-dom`、`scheduler`） | 18.3.1 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates | 「我的应用」里的小应用用的 React |
 | [Sucrase](https://github.com/alangpierce/sucrase) | 3.35.1 | MIT（打包进来的依赖 `ts-interface-checker` 为 Apache-2.0，其余为 MIT） | Copyright (c) 2012-2018 various contributors | 在手机上把小应用的 JSX、TypeScript 编译成 JavaScript |
 | [WebRTC AudioProcessing](https://gitlab.freedesktop.org/pulseaudio/webrtc-audio-processing)（WebRTC 的回声消除 AEC3） | 2.1 | BSD-3-Clause（另有 WebRTC 的专利授权，见 `PATENTS`） | Copyright (c) 2011 The WebRTC project authors | 语音通话里把她自己的声音从麦克风里消掉，未修改源码，静态链接 |
+| [MeshCall](https://github.com/t4wefan/meshcall) | 0.5.2 | MIT | Copyright (c) 2026 t4wefan | 远程控制和电脑之间的连接，以及端到端加密 |
 | [Abseil](https://github.com/abseil/abseil-cpp) | 20240722.0 | Apache-2.0 | Copyright The Abseil Authors | AEC3 用到的 C++ 头文件 |
 
 Simple Icons 是上面这句话的例外：连接器的图标由 Fish Pocket 服务随连接器清单下发（SVG 路径数据），App 随包带的那份清单（`app/DshIOS/Connectors`）里也有，另有 GitHub 的图标以 SVG 文件放在 `app/DshIOS/Assets.xcassets/Connectors`。CC0 只覆盖图标文件本身，各图标仍是其品牌方的商标，App 里只用来标明连接的是哪家服务。
 
 AEC3 也是例外：`scripts/vendor-aec3.sh` 从这两个官方发布包（脚本里钉死了 sha256）里只挑出 AEC3 的源码和它包含的头文件，原样放在 `native/aec3`（`webrtc/`、`abseil/`），由 App 自己编译。许可证全文随源码放在 `native/aec3/webrtc/LICENSE`、`native/aec3/webrtc/PATENTS` 和 `native/aec3/abseil/LICENSE`。
+
+MeshCall 也是例外：`scripts/vendor-meshcall.sh` 从官方仓库的固定提交里挑出它的 Swift 客户端，原样放在 `native/meshcall`，由 App 自己编译。许可证全文是同目录的 `LICENSE`。
 
 page-agent 也是例外：`scripts/build-page-controller.sh` 把它的 page controller、遮罩层（自动操作时罩在页面上的光效和指针）、状态面板，连同遮罩层依赖的 ai-motion 和本仓库的一小段包装打成一个脚本，提交在 `app/DshIOS/Browser/PageController.js`，文件开头保留了 page-agent 和 ai-motion 的 MIT 许可证全文。没有改动它们的源码，只是在页面上加了一条样式，让遮罩层不挡用户的点按，用户随时可以接手。它的页面结构提取移植自 [browser-use](https://github.com/browser-use/browser-use)（MIT）。
 
@@ -93,6 +96,7 @@ libgit2 的完整许可证见其仓库的 [COPYING](https://github.com/libgit2/l
   - 封面构图类型取自 [JimLiu/baoyu-skills](https://github.com/JimLiu/baoyu-skills) 的 baoyu-cover-image 技能（MIT）。
   - 案例集取自 [freestylefly/awesome-gpt-image-2](https://github.com/freestylefly/awesome-gpt-image-2)（MIT），只打包了提示词文字，示例图片在网页版里按需从网上加载，不随 App 分发。
 - **`@xrn1997/dsh-session-delete`（Apache-2.0）：** 上游仓库没有 NOTICE，npm 包里的 LICENSE 和它自己的 `THIRD_PARTY_NOTICES.md`（它从 DSH 客户端包抄录的 MIT 代码和打包进去的依赖）随包分发。打包时删掉了它的 README 和文档，代码没有改动。原生的「永久删除」只调用它的接口；网页版里用的是它自己的界面。
+- **远程控制里「让电脑控制这台设备」的打包文件（MIT，其中 `fast-uri` 是 BSD-3-Clause）：** `engine/plugins/ios-phone-host/host.mjs` 由 `scripts/build-phone-host.sh` 从固定版本打成一个文件，里面有 [dsh-agent-bridge](https://github.com/anywhere-labs/dsh-agent-bridge) 1.2.1 的一部分（Copyright (c) 2026 Anywhere Labs，提示文字换成了多种语言）、`@anywhere-labs/aap` 0.1.0（Agents Anywhere 仓库自带的包）、[MeshCall](https://github.com/t4wefan/meshcall) 0.5.2 的 TypeScript 版，以及它们依赖的 `ws`、`zod`、`ajv` 等。各自的许可证全文在同目录的 `LICENSES`，随 App 一起分发。
 - **`just-bash` 自带的 CPython（Python 许可证）：** 位于 `just-bash/vendor/cpython-emscripten`，随 just-bash 一起打包，但 iOS 上没有启用 `python` 命令。
 
 ## 吉祥物（不适用 MIT）
@@ -124,7 +128,7 @@ libgit2 的完整许可证见其仓库的 [COPYING](https://github.com/libgit2/l
 
 - **官方 Web UI：** `docs/webui/` 的功能清单和协议说明，以及原生界面的部分文案和行为，整理或移植自 `@deepseek-ai/*`（MIT，Copyright (c) 2026 DeepSeek）。
 - **DSH Go：** AGPL-3.0。本项目参考过它的方案和协议，没有使用它的代码。
-- **Agents Anywhere：** Apache-2.0，Copyright 2026 Agents Anywhere Contributors。远程控制（`app/DshIOS/Remote/`）对接它的服务器接口，事件合并、斜杠指令和交互表单的处理规则参照它公开的 iOS 客户端重新实现。App 不捆绑它的任何组件，电脑端和服务器由用户自己安装或部署。
+- **Agents Anywhere：** Apache-2.0，Copyright 2026 Agents Anywhere Contributors。远程控制（`app/DshIOS/Remote/`）对接它的服务器和电脑端的接口，会话同步、配对、斜杠指令和交互表单的处理规则参照它公开的协议说明和 iOS 客户端重新实现。除了上面列出的 MeshCall、「让电脑控制这台设备」用到的协议包和 dsh-agent-bridge，和电脑页里各个智能体的标志图（`app/DshIOS/Assets.xcassets/RemoteAgents`，取自它的 iOS 客户端，各个标志属于各自的所有者），App 不捆绑它的任何组件，电脑端和服务器由用户自己安装或部署。
 
 ## KuroCat 桌宠
 

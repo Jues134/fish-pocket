@@ -83,12 +83,19 @@ enum RenderedText {
             result.append(NSAttributedString(string: String(string[run.range].characters), attributes: attributes))
         }
         // A formula taller than the line: its line grows.
-        var tall = false
-        result.enumerateAttribute(.attachment, in: NSRange(location: 0, length: result.length)) { value, _, stop in
-            if let attachment = value as? NSTextAttachment, attachment.bounds.height > style.font.lineHeight { tall = true; stop.pointee = true }
+        if isTall(result, for: style.font) {
+            result.addAttribute(.paragraphStyle, value: lines(style, tall: true), range: NSRange(location: 0, length: result.length))
         }
-        if tall { result.addAttribute(.paragraphStyle, value: lines(style, tall: true), range: NSRange(location: 0, length: result.length)) }
         return result
+    }
+
+    /// A picture in it (a formula's) is taller than the font's line.
+    private static func isTall(_ text: NSAttributedString, for font: UIFont) -> Bool {
+        var tall = false
+        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+            if let attachment = value as? NSTextAttachment, attachment.bounds.height > font.lineHeight { tall = true; stop.pointee = true }
+        }
+        return tall
     }
 
     /// Plain text (a user's message), in the style given.
@@ -98,64 +105,83 @@ enum RenderedText {
 
     /// A whole reply for 「选择文本」: its blocks one after another as text, laid out as text can be
     /// (lists indented, code in its own font, a table's cells set apart by tabs). Pictures of
-    /// files and Mini App cards are left as their names.
+    /// files and Mini App cards are left as their names. Its lines and the spaces between them are
+    /// the timeline's (`ReadingType`).
     static func document(_ markdown: String, dark: Bool) -> NSAttributedString {
         let ink = UIColor(Palette.ink), secondary = UIColor(Palette.secondary)
+        let type = ReadingType.current
         let result = NSMutableAttributedString()
-        let body = Style(font: font(.body), color: ink, lineSpacing: 4, dark: dark)
-        func add(_ block: NSAttributedString, indent: CGFloat = 0, hanging: CGFloat = 0, spacing: CGFloat = 10) {
+        let body = Style(font: font(.body), color: ink, lineSpacing: type.lineSpacing, dark: dark)
+        /// What the last line in `result` leaves under it: TextKit puts line spacing under every line.
+        var under: CGFloat = 0
+        /// `style`: the font and the line spacing the text is in; `over`: the space above it.
+        func add(_ text: NSAttributedString, _ style: Style, over: CGFloat, indent: CGFloat = 0, hanging: CGFloat = 0) {
             if result.length > 0 { result.append(NSAttributedString(string: "\n", attributes: [.font: body.font])) }
             let start = result.length
-            result.append(block)
+            result.append(text)
             let paragraph = NSMutableParagraphStyle()
-            paragraph.lineSpacing = 4
-            paragraph.paragraphSpacing = spacing
+            paragraph.setParagraphStyle(lines(style, tall: isTall(text, for: style.font)))
             paragraph.firstLineHeadIndent = indent
             paragraph.headIndent = indent + hanging
             result.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: start, length: result.length - start))
+            // Over its first line only: a line break inside it (code, a table's rows) starts a paragraph too.
+            let first = NSMutableParagraphStyle()
+            first.setParagraphStyle(paragraph)
+            first.paragraphSpacingBefore = max(0, over - under)
+            let line = (result.string as NSString).paragraphRange(for: NSRange(location: start, length: 0))
+            result.addAttribute(.paragraphStyle, value: first, range: line)
+            under = style.lineSpacing
         }
+        var previous: MarkdownBlock?
         for block in MarkdownCache.blocks(markdown) {
+            let over = previous.map { type.gap($0, block) } ?? 0
+            previous = block
             switch block {
             case .heading(let level, let text):
-                let style = level == 1 ? UIFont.TextStyle.title2 : level == 2 ? .title3 : .headline
-                add(inline(MarkdownCache.inline(text), Style(font: font(style, bold: level <= 2), color: ink, lineSpacing: 4, dark: dark)))
+                let style = MarkdownView.headingStyle(level)
+                let heading = Style(font: font(style, bold: level <= 2), color: ink, lineSpacing: type.lineSpacing(style), dark: dark)
+                add(inline(MarkdownCache.inline(text), heading), heading, over: over)
             case .paragraph(let text):
                 if let app = MiniAppCard.linkedApp(text) {
-                    add(NSAttributedString(string: app.title, attributes: [.font: body.font, .foregroundColor: ink]))
+                    add(NSAttributedString(string: app.title, attributes: [.font: body.font, .foregroundColor: ink]), body, over: over)
                 } else {
-                    add(inline(MarkdownCache.inline(text), body))
+                    add(inline(MarkdownCache.inline(text), body), body, over: over)
                 }
             case .list(let items):
                 for (index, item) in items.enumerated() {
                     let mark = item.mark
-                    let line = NSMutableAttributedString(string: mark + " ", attributes: [.font: body.font, .foregroundColor: secondary, drawnOnly: true])
+                    let markFont = font(.body, bold: item.isBullet)
+                    let line = NSMutableAttributedString(string: mark + " ", attributes: [.font: markFont, .foregroundColor: item.isBullet ? ink : secondary, drawnOnly: true])
                     line.append(inline(MarkdownCache.inline(item.text), body))
-                    let markWidth = (mark + " " as NSString).size(withAttributes: [.font: body.font]).width
-                    add(line, indent: CGFloat(item.indent) * 14, hanging: markWidth, spacing: index == items.count - 1 ? 10 : 4)
+                    let markWidth = (mark + " " as NSString).size(withAttributes: [.font: markFont]).width
+                    add(line, body, over: index == 0 ? over : type.itemSpacing, indent: CGFloat(item.indent) * type.listIndent, hanging: markWidth)
                 }
             case .quote(let text):
-                add(inline(MarkdownCache.inline(text), Style(font: body.font, color: secondary, lineSpacing: 4, dark: dark)), indent: 12)
+                add(inline(MarkdownCache.inline(text), Style(font: body.font, color: secondary, lineSpacing: body.lineSpacing, dark: dark)), body, over: over, indent: type.quoteIndent + 3)
             case .code(_, let code):
                 let mono = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .regular)
-                add(NSAttributedString(string: code, attributes: [.font: mono, .foregroundColor: ink, .backgroundColor: UIColor(Palette.field)]))
+                add(NSAttributedString(string: code, attributes: [.font: mono, .foregroundColor: ink, .backgroundColor: UIColor(Palette.field)]),
+                    Style(font: mono, color: ink, lineSpacing: type.codeSpacing(.footnote), dark: dark), over: over)
             case .table(let rows):
-                let cell = font(.callout)
+                let cell = Style(font: font(.callout), color: ink, lineSpacing: type.lineSpacing(.callout), dark: dark, linkMarks: false)
+                var head = cell
+                head.font = font(.callout, bold: true)
                 let table = NSMutableAttributedString()
                 for (index, row) in rows.enumerated() {
                     if index > 0 { table.append(NSAttributedString(string: "\n")) }
                     for (column, text) in row.enumerated() {
                         if column > 0 { table.append(NSAttributedString(string: "\t")) }
-                        table.append(inline(MarkdownCache.inline(text), Style(font: index == 0 ? font(.callout, bold: true) : cell, color: ink, lineSpacing: 4, dark: dark, linkMarks: false)))
+                        table.append(inline(MarkdownCache.inline(text), index == 0 ? head : cell))
                     }
                 }
-                add(table)
+                add(table, cell, over: over)
             case .rule:
                 continue
             case .math(let latex):
-                add(formula(.init(latex: latex, display: true, source: "$$\(latex)$$"), size: body.font.pointSize, style: body, base: [.font: body.font, .foregroundColor: ink]))
+                add(formula(.init(latex: latex, display: true, source: "$$\(latex)$$"), size: body.font.pointSize, style: body, base: [.font: body.font, .foregroundColor: ink]), body, over: over)
             case .image(let alt, let destination):
                 let name = alt.isEmpty ? URL(fileURLWithPath: destination).lastPathComponent : alt
-                add(NSAttributedString(string: name, attributes: [.font: body.font, .foregroundColor: secondary]))
+                add(NSAttributedString(string: name, attributes: [.font: body.font, .foregroundColor: secondary]), body, over: over)
             }
         }
         return result
@@ -163,7 +189,7 @@ enum RenderedText {
 
     /// A table as a copy gives it: its cells as written, a tab between them, a line for each row.
     static func table(_ rows: [[String]], dark: Bool) -> String {
-        let style = Style(font: font(.callout), color: .label, lineSpacing: 4, dark: dark, linkMarks: false)
+        let style = Style(font: font(.callout), color: .label, lineSpacing: ReadingType.current.lineSpacing(.callout), dark: dark, linkMarks: false)
         return rows.map { row in
             row.map { cell in
                 let shown = inline(MarkdownCache.inline(cell), style)
