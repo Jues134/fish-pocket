@@ -14,7 +14,7 @@ Fish Pocket 是独立的开源社区项目，与深度求索（DeepSeek）不存
 
 会话、工作区文件、设置和模型服务商的凭证都只保存在你的设备上。删除 App 会删除这些内容。
 
-开启远程控制后，Agents Anywhere 的登录凭证保存在这台设备的钥匙串里，退出登录时删除。电脑上的会话内容只在查看时读取，不在手机上另存。
+开启远程控制后，Agents Anywhere 的登录凭证、和电脑配对用的密钥保存在这台设备的钥匙串里，退出登录时删除登录凭证和账号里电脑的配对密钥，移除某台电脑时删除它的。为了打开 App 时先有列表可看，账号里的电脑的名字，和最近最多 200 条会话的标题、所在文件夹和时间会存在这台设备上，退出登录时删除。上次在哪台电脑上、用哪个智能体、在哪个文件夹新建会话，也记在这台设备上，下次新建时接着用，退出登录或移除那台电脑时删除。会话内容只在查看时从电脑读取，不在手机上另存。打开「让电脑控制这台设备」后，这台设备在账号里的凭证、它的加密密钥和配对过的电脑的名字、公钥、配对时间也存在钥匙串里，从账号里移除这台设备或退出登录时删除；电脑发来的图片和文件存在 App 的临时文件夹里，一天后删除。
 
 小组件要显示的会话标题、状态和当前工作区名称，由 App 写进设备上 App 与小组件共用的存储空间，同样不会离开设备。设备锁定时标题会被打码，也可以在 设置 → 小组件 里关掉标题。
 
@@ -31,7 +31,7 @@ Fish Pocket 是独立的开源社区项目，与深度求索（DeepSeek）不存
 - **火山引擎（语音）：** 用你自己的火山引擎 API Key 使用按住说话、语音通话或语音消息时，录音和要念出来的文字直接发给火山引擎的豆包语音服务，由火山引擎按其隐私政策处理。
 - **内置浏览器：** 你访问的网站会收到常规的网络请求。
 - **Apple 的系统服务：** 让智能体查天气、查地点或路线时，要查的坐标或地名会发给 Apple 的天气和地图服务，由系统发出。语音转写默认在设备上完成，录音不上传；只有智能体明确改用联网识别时，录音才会发给 Apple。
-- **远程控制（可选）：** 只有你在「探索 → 远程控制」里登录 [Agents Anywhere](https://github.com/anywhere-labs/Agents-Anywhere) 之后才会发生。App 会连接你登录的那台 Agents Anywhere 服务器（它的官方云服务，或你自己部署的服务器），读取并显示你电脑上的智能体会话；你在这些会话里发的消息、附件和对审批、提问的回应，经这台服务器转给你的电脑。本机的会话不会发到那里。这些数据如何处理，由 Agents Anywhere 的隐私政策或你自己的服务器决定。
+- **远程控制（可选）：** 只有你在「探索 → 远程控制」里登录 [Agents Anywhere](https://github.com/anywhere-labs/Agents-Anywhere) 或直接连接一台电脑之后才会发生。登录账号时，App 连接你登录的那台 Agents Anywhere 服务器（它的官方云服务，或你自己部署的服务器），登录和配对时告诉它这是 Fish Pocket，在 iPhone 还是 iPad 上；你电脑上的会话、文件和终端，以及你发的消息、附件和对审批、提问的回应，经这台服务器在电脑和手机之间转发。电脑开了端到端加密时，这些内容只有电脑和配对过的设备能读，服务器读不到。直接连接（同一个网络或 Tailscale）时，内容不经过任何服务器，一律端到端加密。下面几样只在你自己用到时才发生：放进云盘的文件存在这台服务器上，过期后自动删除；超过 10 MB 的附件经云盘中转，电脑取走后就删除，电脑开了端到端加密时先在手机上加密再传；网页预览的内容经这台服务器转发，你选了「有链接的人都能打开」时，拿到链接的人也能看到；共享电脑时，你填的对方邮箱会告诉这台服务器，对方接受后能使用那台电脑；你填的模型服务地址和 API Key，按你选的位置存在这台服务器的账号里或那台电脑上，由那台电脑上的智能体直接发给你填的服务商。查找附近的电脑只在你的局域网里进行。本机的会话不会发到那里，除非你打开「让电脑控制这台设备」（默认关闭）：打开后，App 把这台设备加进你的 Agents Anywhere 账号，告诉服务器它的名字和公钥，并保持连接；你在手机上确认配对过的电脑，可以看到本机的会话（不含 Bot 和群聊）和智能体在用的文件夹里的文件（不含隐藏文件），并在会话里发消息、回应审批。这些内容经服务器转发，一律端到端加密，只有手机和配对过的电脑能读。服务器如何处理经过它的数据，由 Agents Anywhere 的隐私政策或你自己的服务器决定。电脑上的 Agents Anywhere 自带发给它开发者的匿名使用统计；你自己的电脑连上后，App 会把它关掉。
 - **更新检查：** App 会向 Apple 和 GitHub 查询最新版本，请求里不含你的个人信息。
 
 ### Fish Pocket 账号与额度（可选）
@@ -69,13 +69,13 @@ Fish Pocket 账号是可选功能，登录后可以用 App 内购买的额度调
 使用统计默认关闭。只有你在登录页勾选「允许发送使用统计」，或者在「设置 → 使用统计」里打开后，App 才会把使用统计发给开发者运营的服务器，用来了解哪些功能被用到、哪里容易出错，决定先改进什么，也用来排查问题。不勾选照样可以登录和使用 App。随时可以在「设置 → 使用统计」里关掉，关掉后不再发送，还没发出去的也一起丢掉。
 
 - **发送的内容：**
-  - 用了哪些功能、什么时候、用了几次：在会话、Bot 或群聊里发了几条消息，是打字、语音还是通话里说的，附件来自相机还是相册；打开过哪些页面（如设置、连接器、购买页），点了新会话页上的哪张建议，新建 Bot 时从哪个模板开始；新建、修改、删除 Bot 和群聊，设置定时任务、连接器、聊天软件这类操作的次数；语音通话打了多久、怎么结束的；播放朗读和语音消息、打开 Mini App（自带的示例记名字，你自己做的只记次数）、安装和更新插件（不记插件名）、开关操控手机的次数；从小组件、快捷指令、链接或系统分享打开 App 的次数（不记链接和分享的内容）。
+  - 用了哪些功能、什么时候、用了几次：在会话、Bot 或群聊里发了几条消息，是打字、语音还是通话里说的，附件来自相机还是相册；打开过哪些页面（如设置、连接器、购买页），点了新会话页上的哪张建议，新建 Bot 时从哪个模板开始；新建、修改、删除 Bot 和群聊，设置定时任务、连接器、聊天软件这类操作的次数；语音通话打了多久、怎么结束的；播放朗读和语音消息、打开 Mini App（自带的示例记名字，你自己做的只记次数）、安装和更新插件（不记插件名）、开关操控手机的次数；远程控制用了哪些功能（如新建会话、看 Git 改动、网页预览、云盘、共享、编排、开关「让电脑控制这台设备」），用的是哪种常见的智能体（只记种类，如 Claude Code，你自己接入的不记名字），以及从 App 打开 Agents Anywhere 的官网、下载页、App Store 页面、代码仓库和登录页的次数；从小组件、快捷指令、链接或系统分享打开 App 的次数（不记链接和分享的内容）。
   - 新用户和购买走到哪一步：打开统计后第一次发消息、第一次收到回复；登录、绑定手机号、注销账号是否成功；购买时选了哪个商品、付款有没有完成、积分有没有到账（不含任何支付信息）；保存 DeepSeek API Key 时它有没有余额、能不能用（不含 Key 本身和余额数目）；对话、生图、语音通话或语音输入因为余额不足或 API Key 的问题停下时，出现了什么提示、你选了哪一项。
   - 智能体做的事：所有会话里（包括定时任务、聊天软件发来的消息、群聊和后台任务）调用了哪些工具和本机能力（只记名字，如「日历」「浏览器」）、出错几次，每一轮对话由什么开始（App、聊天软件、定时任务等）、怎么结束。
-  - 出错和快慢：引擎启动用了多久、有没有启动失败，对话、语音通话、语音输入、生图失败和连不上服务器时的错误类型或代码（生图失败只记属于哪一类，如没填 API Key、余额不足、没通过审核，不记你的描述和图片）。
+  - 出错和快慢：引擎启动用了多久、有没有启动失败，对话、语音通话、语音输入、生图失败和连不上服务器时，以及远程控制登录、配对和操作失败时的错误类型或代码（生图失败只记属于哪一类，如没填 API Key、余额不足、没通过审核，不记你的描述和图片）。
   - App 每次启动，和每天一次的几项概况：是否登录 Fish Pocket 账号，默认用 Fish Pocket、DeepSeek 还是其他模型服务，有几个 Bot、群聊、自己做的 Mini App、连着的连接器和开着的定时任务，连着哪些聊天软件（只记平台，如微信），允许智能体用哪些本机能力，语音和朗读用的是哪家，桌宠和后台保活开没开，远程控制连了几台电脑，App 装了几天。
   - 另附 App 的版本、系统版本、机型、语言，以及 App 第一次打开时随机生成的安装 ID（不是广告标识符，删除 App 后重装就是新的）。统计本身只带这个安装 ID，不附账号标识，也不记 IP 地址；登录 Fish Pocket 账号时，服务器另外记下这个安装 ID 属于哪个账号（每天最多一次），这样统计就能按账号查看，比如排查某个账号遇到的问题、了解付费用户怎么使用 App。
-- **不发送的内容：** 你的对话和发的图片、文件，你写的任何文字（包括 Bot 和群聊的名字、设定），智能体读取的文件和命令输出，以及通讯录、日历这类本机数据。
+- **不发送的内容：** 你的对话和发的图片、文件，你写的任何文字（包括 Bot 和群聊的名字、设定），智能体读取的文件和命令输出，远程控制里的电脑名、服务器地址、会话和文件的任何信息，以及通讯录、日历这类本机数据。
 - **保存和删除：** 统计保存在中国大陆的服务器上（Fish Pocket Global 的也是），180 天后删除；安装 ID 和账号的对应关系和账号保存在同一处。安装 ID 和账号的对应关系保存到最后一次登录使用后的 180 天；注销账号时立即删除，之后这些统计不再能对应到任何人，到期删除。统计只用于改进 App 和排查问题，不会出售，也不会提供给第三方。
 
 ### 插件举报（可选）
@@ -102,7 +102,7 @@ Fish Pocket is an independent open-source community project. It is not affiliate
 
 Sessions, workspace files, settings and model provider credentials are stored only on your device. Deleting the app deletes this data.
 
-With remote control turned on, your Agents Anywhere sign-in is kept in this device's keychain and removed when you sign out. Sessions on your computers are read when you look at them and are not stored on the phone.
+With remote control turned on, your Agents Anywhere sign-in and the keys used to pair with computers are kept in this device's keychain; signing out removes the sign-in and the keys for the account's computers, and removing a computer removes the keys for it. So that there is a list to show when the app opens, the names of the computers on your account and the titles, folders and times of up to 200 recent sessions are stored on this device and removed when you sign out. Which computer, agent and folder you last started a session with is also kept on this device, so that the next one starts there; it is removed when you sign out or remove that computer. What was said in a session is read from the computer when you look at it and is not stored on the phone. With Control from a Computer turned on, this device's credential on the account, its encryption keys, and the names, public keys and pairing times of the computers you paired are kept in the keychain too, and removed when you remove this device from the account or sign out; pictures and files sent from a computer are kept in the app's temporary folder and deleted after a day.
 
 For the widgets, the app writes session titles, their status and the current workspace name to storage on your device shared by the app and its widgets; this also never leaves the device. Titles are hidden while the device is locked, and you can turn them off in Settings → Widgets.
 
@@ -118,7 +118,7 @@ These connections happen only when you use the related feature, and the data goe
 - **Volcengine (voice):** When you use hold-to-talk, voice calls or voice messages with your own Volcengine API key, the recording and the text to be spoken go directly to Volcengine's Doubao speech service and are handled under Volcengine's privacy policy.
 - **Built-in browser:** Websites you visit receive ordinary network requests.
 - **Apple system services:** When the agent looks up weather, a place or a route, the coordinates or place name being looked up are sent by iOS to Apple's weather and maps services. Transcription runs on the device by default and the recording is not uploaded; only when the agent explicitly asks for online recognition is the recording sent to Apple.
-- **Remote control (optional):** This happens only after you sign in to [Agents Anywhere](https://github.com/anywhere-labs/Agents-Anywhere) under Explore › Remote control. The app connects to the Agents Anywhere server you signed in to (its cloud service, or a server you host yourself) to read and show the agent sessions on your computers; the messages and attachments you send in those sessions, and your answers to approvals and questions, go through that server to your computer. Sessions on this device are never sent there. How this data is handled is governed by Agents Anywhere's privacy policy, or by you for a server of your own.
+- **Remote control (optional):** This happens only after you sign in to [Agents Anywhere](https://github.com/anywhere-labs/Agents-Anywhere) or connect a computer directly under Explore › Remote control. With an account, the app connects to the Agents Anywhere server you signed in to (its cloud service, or a server you host yourself) and tells it, when signing in and pairing, that this is Fish Pocket on an iPhone or an iPad; the sessions, files and terminals on your computers, the messages and attachments you send, and your answers to approvals and questions are relayed between the computer and the phone by that server. When a computer uses end-to-end encryption, only that computer and the devices paired with it can read them; the server cannot. A direct connection (the same network, or Tailscale) goes through no server and is always end-to-end encrypted. Sessions on this device are not sent there unless you turn on Control from a Computer (off by default). The app then adds this device to your Agents Anywhere account, tells the server its name and public key, and stays connected; computers whose pairing you confirmed on the phone can see the sessions on this device (not Bots or group chats) and the files in the folders the agent works in (not hidden files), send messages and answer approvals. All of it is relayed by the server and always end-to-end encrypted: only the phone and the paired computers can read it. How a server handles what passes through it is governed by Agents Anywhere's privacy policy, or by you for a server of your own.
 - **Update check:** The app asks Apple and GitHub for the latest version. These requests contain no personal information.
 
 ### Fish Pocket account and credits (optional)

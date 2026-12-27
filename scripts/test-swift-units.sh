@@ -27,6 +27,7 @@ run ConnectorListTests app/DshIOS/Core/JSON.swift app/DshIOS/Core/SVGPath.swift 
 run BrowserPreviewSettingTests app/DshIOS/Browser/BrowserPreviewSetting.swift
 run GroupMembersTests app/DshIOS/Browser/GroupMembers.swift
 run TimelineWindowTests app/DshIOS/Models/TimelineWindow.swift
+run TurnPartsTests app/DshIOS/Models/TurnParts.swift
 run OutputCutTests app/DshIOS/Core/OutputCut.swift
 run BareLinksTests app/DshIOS/Core/BareLinks.swift
 run BottomDocksTests app/DshIOS/Core/BottomDocks.swift
@@ -43,6 +44,13 @@ run WellbeingProfileTests app/DshIOS/Core/JSON.swift app/DshIOS/Wellbeing/Wellbe
 run BotTemplateTests app/DshIOS/Models/BotTemplates.swift
 run AvatarCheckTests app/DshIOS/Core/NameCheck.swift app/DshIOS/Core/AvatarCheck.swift
 run TelemetryNamesTests app/DshIOS/Core/JSON.swift app/DshIOS/Core/TelemetryNames.swift app/DshIOS/Core/TelemetryUpload.swift
+remote=app/DshIOS/Remote
+run RemoteProtocolTests app/DshIOS/Core/JSON.swift $remote/RemoteProtocol.swift
+run RemoteConversationTests -enable-bare-slash-regex app/DshIOS/Core/JSON.swift $remote/RemoteProtocol.swift $remote/RemoteModels.swift \
+  $remote/RemoteParts.swift $remote/RemoteTimeline.swift $remote/RemoteFileLinks.swift $remote/RemoteMentions.swift $remote/RemoteProjectFolders.swift
+run RemoteMentionsTests -enable-bare-slash-regex $remote/RemoteMentions.swift $remote/RemoteServiceRecord.swift
+run RemoteProjectFoldersTests -enable-bare-slash-regex app/DshIOS/Core/JSON.swift $remote/RemoteProtocol.swift $remote/RemoteModels.swift \
+  $remote/RemoteParts.swift $remote/RemoteFileLinks.swift $remote/RemoteMentions.swift $remote/RemoteProjectFolders.swift
 run ImageGenFailureTests app/DshIOS/Models/ImageGenFailure.swift
 run DeepSeekKeyBalanceTests app/DshIOS/Models/DeepSeekKeyBalance.swift
 TZ=America/New_York run_objc AlarmDateTests native/ios-native/caps_alarm.m

@@ -98,6 +98,7 @@ private struct CardSlot<Item: Identifiable, Card: View>: ViewModifier {
     /// The item whose card goes up through UIKit over what covers this page (`CardLayer`).
     @State private var over: Item.ID?
     @State private var anchor = CardAnchor()
+    @State private var witness = CardWitness.Box()
     @Environment(AppModel.self) private var app: AppModel?
 
     func body(content: Content) -> some View {
@@ -110,7 +111,7 @@ private struct CardSlot<Item: Identifiable, Card: View>: ViewModifier {
                 up = false
                 place(item)
             }) { shown in
-                card(shown).onAppear { up = true }
+                card(shown).background { CardWitness(box: witness).accessibilityHidden(true) }.onAppear { up = true }
             }
             .background(CardPresenter(
                 item: item.flatMap { $0.id == over ? $0 : nil },
@@ -127,6 +128,34 @@ private struct CardSlot<Item: Identifiable, Card: View>: ViewModifier {
                 // Nothing up to take down first (or never got up): straight to the new one.
                 if !up || id == nil { place(item) }
             }
+            .task(id: item?.id) { await insist() }
+    }
+
+    /// UIKit turns a sheet down while another is on its way up over the same page (the app opening
+    /// on a session that waits for an answer, with a page of its own to show first), and SwiftUI
+    /// takes it for shown all the same (`onAppear` comes) and does not ask again: neither the card
+    /// nor a way to it would be left on screen. One that is not in the window is put up again, over
+    /// what is there by then.
+    private func insist() async {
+        for _ in 0 ..< 6 {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, let wanted = item?.id, over == nil else { return }
+            if witness.onScreen {
+                if slot == wanted { return }
+                continue
+            }
+            up = false
+            slot = nil
+            // SwiftUI puts nothing up from this page any more, however often it is handed the item:
+            // the card goes up through UIKit.
+            if let item, isCard(item) {
+                over = wanted
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+            place(item)
+        }
     }
 
     /// A SwiftUI sheet from this page, or over what covers it. Decided as the item comes, before
@@ -140,6 +169,26 @@ private struct CardSlot<Item: Identifiable, Card: View>: ViewModifier {
             slot = item?.id
         }
     }
+}
+
+/// In the window exactly when the card it lies behind is.
+private struct CardWitness: UIViewRepresentable {
+    @MainActor
+    final class Box {
+        weak var view: UIView?
+        var onScreen: Bool { view?.window != nil }
+    }
+
+    let box: Box
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        box.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { box.view = view }
 }
 
 /// Where `CardSlot` stands among the presentations of the window: the controller `CardPresenter`

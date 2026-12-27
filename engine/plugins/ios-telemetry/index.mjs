@@ -101,7 +101,8 @@ const STARTERS = new Set([
   'tool-jobs', 'cordis-host-runner', 'api',
 ]);
 
-/** What started a turn, from the message it answers: the app (`fp:` request ids), a chat app
+/** What started a turn, from the message it answers: the app (`fp:` request ids), the user's
+ * computer through ios-phone-host (`remote` in such an id), a chat app
  * through DS Bot (`im:`), the Bot API (`api:`), another client (the web UI), an automation, a
  * group passing a message to a member, the rest of DS Bot's relays, the quiet call's nudge. */
 export function starter(source) {
@@ -109,7 +110,7 @@ export function starter(source) {
   if (!STARTERS.has(kind)) return undefined;
   if (kind === 'user') {
     const id = typeof source.rpcId === 'string' ? source.rpcId : '';
-    if (id.startsWith('fp:')) return 'app';
+    if (id.startsWith('fp:')) return id.split(':')[2] === 'remote' ? 'remote' : 'app';
     if (id.startsWith('im:')) return 'im';
     if (id.startsWith('api:')) return 'api';
     return 'web';

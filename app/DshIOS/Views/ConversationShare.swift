@@ -186,8 +186,8 @@ struct ShareRound: Identifiable, Hashable {
         }
     }
 
-    /// The words the reply ends on, as the timeline shows them under the work; a reply that ends
-    /// on a tool call (stopped, failed) keeps whatever it said.
+    /// The words the reply ends on: a picture is of the answers, without what the agent said on the
+    /// way to them. A reply that ends on a tool call (stopped, failed) keeps whatever it said.
     private static func closingText(_ blocks: [AssistantBlock]) -> String {
         var tail: [String] = []
         for block in blocks.reversed() {
@@ -210,6 +210,7 @@ struct ConversationShareCard: View {
     let title: String
     let rounds: [ShareRound]
     var selection: Binding<Set<String>>?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     static let width: CGFloat = 390
     /// The most pixels a picture may have; a longer one is drawn at a lower scale (never below 1).
@@ -305,12 +306,12 @@ struct ConversationShareCard: View {
 
     @ViewBuilder
     private func row(_ round: ShareRound) -> some View {
-        let content = VStack(alignment: .leading, spacing: 14) {
+        let content = VStack(alignment: .leading, spacing: ReadingType.at(dynamicTypeSize).rowSpacing) {
             ForEach(Array(round.entries.enumerated()), id: \.offset) { _, entry in
                 self.entry(entry)
             }
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, ReadingType.at(dynamicTypeSize).rowSpacing / 2)
         if let selection {
             let on = selection.wrappedValue.contains(round.id)
             HStack(alignment: .top, spacing: 0) {
@@ -347,13 +348,9 @@ struct ConversationShareCard: View {
                 }
                 if !text.isEmpty {
                     Text(text)
-                        .font(.body)
-                        .lineSpacing(3)
                         .foregroundStyle(Palette.ink)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .background(Palette.bubble, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .bubbleText()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)

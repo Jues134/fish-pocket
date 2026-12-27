@@ -207,6 +207,16 @@ Debug 构建共用一份编译缓存（`app/project.yml` 的 `configs: Debug`）
 
 改正文随时可以，但新增、删除、改名 skill 或改 description 会让每个老会话多带一整份 skill 目录，动之前先看「模型上下文」一节。所有自带 skill 的 frontmatter 都要能按 YAML 解析：description 里不加引号写了「: 」，DSH 会只记一行日志就把整个 skill 跳过，模型根本看不到它（`test/ios-environment.test.mjs` 会查）。
 
+## 正文排版：只在 `ReadingType` 里定
+
+对话正文（回复、用户的气泡、选中文字时换上的文字视图、「选择文本」页、分享图）的行距、段距、列表间距、标题留白都从 `Views/ReadingType.swift` 取，照 Agents Anywhere 的阅读效果定：行高是字号的 1.7 倍，段落之间空一个字，列表项之间空半个字。用户嫌原来挤，别改回去；要整体收紧或放松只调 `leading`。
+
+- **间距按字号算，取整到点**：不取整，双击选字时 `Text` 和换上来的文字视图落在不同像素上，个别行会抖一下。
+- 用户的气泡一律用 `.bubbleText()`，新加的气泡也用它，不另写字号、行距和内边距。
+- 时间线各行之间用 `rowSpacing`，`TimelineWindow.Place` 按同一个数算位置。
+- iOS 17 的行内代码没有灰底：那一代的 `Text` 会把行距也涂上，行距大了就成了一大块。
+- **特别高的一段不套 `TextRenderer`**（`ReadingType.isTall`，`setAsPicked` 前判断）：它画出来的是整块一张图，超过 16384 像素（手机上一段约 190 行、中间没有空行）系统就不画，整段是空白。普通 `Text` 没有这个限制。以后给正文加自定义绘制（`textRenderer`、`drawingGroup` 这类）同样先判断。
+
 ## 回复里的公式
 
 公式先用 SwiftMath 排（同步，`Views/MathFormula.swift`），它排不了的交给 KaTeX（`Views/MathKaTeX.swift`）：带中文的、`\xrightarrow`、公式中间的 `\boxed`、`\overset`、`\underbrace` 等等。网页版所有公式都用 KaTeX，所以原生用同一个版本，排出来和网页版一样。
@@ -216,11 +226,21 @@ Debug 构建共用一份编译缓存（`app/project.yml` 的 `configs: Debug`）
 - 公式图平时按文字颜色染色显示。带自己颜色的（`\color`、`\colorbox`，以及 KaTeX 标红的不支持命令）一律交给 KaTeX，按原色显示，深色模式另画一份；彩色底框里没指定颜色的字，按底色深浅选深色或浅色墨水。
 - KaTeX 的文件在 `Math/KaTeX`，由 `scripts/build-katex.sh` 生成并提交。**升级 `@deepseek-ai/dsh` 后看一眼网页版用的 KaTeX 版本**（`dsh-web-frontend/dist/assets/vendor-*.js` 里的 `"0.x.y"`），变了就改脚本里的版本重跑，更新 `THIRD_PARTY_NOTICES.md`，再用 `-dshOpen timeline` 看一遍样例里的公式，iOS 17 也看（字体没加载完时 iOS 17 会漏画字符）。
 
+## 一轮回复怎么折叠
+
+普通会话、子智能体会话和远程会话里，一轮结束后**只折叠步骤（思考、工具调用），智能体中间说的话留在外面**（用户定的，照 Agents Anywhere：那些话常常在说它做了什么、为什么，以前和步骤一起收起来，用户看不到）。分组规则在 `Models/TurnParts.swift`，画法在 `AssistantTurnView.parts`。
+
+- 两段话之间的步骤是一组。运行中都展开；结束后收成一行灰字，点开再看。只有一步的不套灰字行，直接是那一步。最后一组的灰字行写用时、已停止或处理失败。
+- 被停止、出错、插过话的一轮保持展开。收起后，步骤做出的图片和本机能力的卡片留在外面。
+- 思考始终是一行摘要，点开看全文。
+- Bot 私聊和群聊是另一套，不受这条影响：它们只显示 Bot 说的话。分享图也只放最后的回答。
+- 本地看效果：`-dshOpen agentturn` 在当前会话里跑一轮边说边做的（加 `-dshHold YES` 停在半路），`-dshOpen longtimeline -dshSays 40` 是每轮说四十段话的长会话。
+
 ## 消息列表的分段渲染
 
-普通会话、Bot 私聊和群聊共用 `ConversationView` 的 `TimelineList`。群聊一轮会展开成多条成员回复，一次画完 25 轮会卡住页面（#385）。`TimelineWindow` 只让 `VStack` 先画最新一段。保留 `VStack` 是为了用实际行高定位底部，`LazyVStack` 的估算曾让新回复下面露出大片空白。
+普通会话、Bot 私聊、群聊共用 `ConversationView` 的 `TimelineList`，远程会话和它的子智能体用 `RemoteRows`，分段是同一套（`TimelineViewport.swift`）。群聊一轮会展开成多条成员回复，一次画完 25 轮会卡住页面（#385）。`TimelineWindow` 只让 `VStack` 先画最新一段。保留 `VStack` 是为了用实际行高定位底部，`LazyVStack` 的估算曾让新回复下面露出大片空白。
 
-- 每段按 `TimelineWindow.part` 计，普通行算 1，群聊一轮算 4。记住第一条已画消息的 ID，收到新消息不丢上面的行，读入更早一页也不会一次画完整页。
+- 每段按 `TimelineWindow.part` 计，普通行算 1，群聊一轮算 4，智能体的一轮按它有几块（说的话、步骤组）算。一轮能说几十段话，所以一段可以从一轮的中间开始：`TimelineWindow.Start` 记着第一行和这一行前面还有几块没画。记住第一条已画消息的 ID，收到新消息不丢上面的行，读入更早一页也不会一次画完整页。
 - 离顶部还有两屏时，`LoadOlderTrigger` 等布局稳定后再确认位置，按需补上一段。群聊先读好这一段的成员回复，避免补上后又变高。短消息填不满一屏时继续补。
 - `TimelineViewport.addAbove` 在 UIKit 更新内容高度时补偿滚动位置，只补一次。反复补偿会打断惯性滚动，事后用 `scrollTo` 则会闪一下。iOS 17 靠 `LegacyBottomFollow` 判断用户是否还在底部，避免读历史回复时把页面拉回底部。
 - 「跳转到轮次」和上翻共用正在读取的历史页。先画到目标上方一段，等目标行进入列表再滚过去，避免落在顶部时又触发补行。
@@ -309,6 +329,60 @@ Agent 通过 `bash` 里的 `browser` 命令操作工作台浏览器（用法在 
 ## 网页版：界面上叫「DeepSeek 官方网页」
 
 App 里打开的网页版是 DSH 官方的网页界面（`WebFallbackView`），界面上一律叫「DeepSeek 官方网页」（繁体「DeepSeek 官方網頁」，英文「DeepSeek Official Web UI」，日文「DeepSeek 公式 Web」，韩文「DeepSeek 공식 웹」，西班牙文「web oficial de DeepSeek」），表明它是 DeepSeek 官方的界面，不是我们做的：探索页和设置里的入口、小组件、快捷指令和 Siri 说法、提示文字都这样写。代码、文档和这份说明里仍叫网页版。别的网站的网页版（抖音、Agents Anywhere）不受这条影响。
+
+## 远程控制
+
+在手机上管电脑里的智能体，对接开源项目 Agents Anywhere 3（`app/DshIOS/Remote`，给用户看的说明在 `docs/remote-control.md`）。只支持 3：它和 2 的服务器、电脑端、登录都不通，扫到 2 的二维码、填了 2 的服务器地址时说清楚要升级。
+
+- **会话在电脑上，服务器只管账号和牵线。**会话列表、对话、文件、终端都直接问那台电脑（`RemoteLinks` 给每台电脑一条连接），电脑离线就读不到。手机上只存最近会话的标题、文件夹和时间（`RemoteShelf`），不存对话内容；改了存什么，同时改 `PRIVACY.md` 和官网隐私政策。
+- **三种连法**：经账号的服务器；同一个网络或 Tailscale 里直连（不用账号，一律端到端加密）；经一台直连的电脑转到它连着的另一台。后两种的电脑标在列表里。
+- **端到端加密的几条底线**：配对时两边显示 8 位安全码，由用户比对；配对过的电脑被说成不加密时停下来问用户，不悄悄降级（`RemoteDevice.encryptionOff`）；退出账号时删掉账号里电脑的配对密钥。直连二维码里的公钥可以当身份用，从地址上听来的公钥不行。
+- **传输用 MeshCall**（`native/meshcall`，`scripts/vendor-meshcall.sh` 从固定提交原样拷来，不手改），由 App 自己编成静态库。升级 Agents Anywhere 时看它换没换 MeshCall 的版本。
+- **协议里没见过的东西不能让页面坏掉**：不认识的消息、动作、请求照样显示，用它自己带的文字。智能体写的英文固定说法（权限模式、动作名）在 `RemoteSelection.modeNames`、`RemoteSessionAction.names` 里译成中文，按原文对，对不上的显示原文。
+- **服务器的回答只认它自己格式的**（带 `code`，`RemoteError.server`）：不带的 401、403、404 是中间的网关，或者它换了地址，当成服务器暂时不对、过会儿再试，不退出登录，也不把对方的英文原样显示出来。
+- **审批卡必须写明具体要做什么。**要运行的命令、要改的内容来自请求自带的工具调用（`RemoteRequest.subject`），子智能体的请求也一样，不能只显示「允许使用 Bash？」让用户盲批。
+- **只做精简的客户端**（用户 2026-12-26 定的）：已经做好的留着（安装智能体、模型服务、编排、云盘、共享、预览、Git 这些都在 App 里做，不要改成让用户去它的 App），它以后新出的功能不默认跟，先列给用户挑。升级 Agents Anywhere 后只必跟两样：协议变了、它修的问题我们也有。已经定了不做的：直接编辑文件（改文件交给智能体）、隐藏项目（在电脑上隐藏的项目，会话在这里照常列）、最后一条回复下面的「导出」按钮（菜单里有）、登录它自家的模型服务 Tokens Anywhere，以及推送（它的服务器只能推给它自己的 App）。
+- **做两遍结果就不一样的操作，断线后不重发**（`RemoteLinks.call` 的 `again: false`）：安装、更新、重启、登录智能体，添加自定义智能体，打开网页预览，新建终端。连接断在电脑做完、回话还没到的时候，重发会装两遍、开出两个，或者报「已经存在」。断了就去问电脑现在是什么样（`RemoteAgentDesk.reread`、`RemotePreviewDesk.start`），做成了照成功走，没做成才报错。以后新加会改动电脑的调用，先看它的服务里这个方法标没标 `idempotent`。
+- **谁能用什么看连法和归属**：预览、云盘、共享、账号里的模型服务经它的服务器，只给账号里的电脑（`RemoteDevice.link == .account`）；别人共享来的电脑（`owner != nil`）不能装智能体、改设置、改名、再共享、装编排。新加入口照这两条判断。
+- **`@` 引用的格式是它的**（`RemoteMentions.swift`）：发出去的正文里是 `@[名字](#r1)`，末尾一段 `<aa-refs>` 写明每个是什么、怎么用 `orches` 找到，它的几个客户端都这样读写，不能自己改。草稿里只是 `@名字`，显示时也还原成名字。`scripts/test-swift-units.sh` 的 `RemoteMentionsTests` 按字对，也查模型服务的摘要（`RemoteModelService.digest`）。
+- **大附件经云盘**（`RemoteAttachmentUpload`）：10 MB 以内直接发给电脑，以上先传云盘再让电脑取，取完删掉。加密的电脑用一次性密钥先加密，密钥只经加密连接告诉电脑，服务器不知道文件名和类型。
+- **自己的 API Key 给电脑上的智能体用时**，大陆版每次先弹 `RemoteServiceNotice`：和 `OwnServiceNotice` 同一个意思，但 Key 存在电脑或它的账号里、请求从电脑发，所以文字另写。新加这类入口同样接上。App 不预填、不推荐任何服务商，地址由用户自己填。
+- **它的匿名统计是电脑上那个程序发的**，默认开，App 里没有它的任何统计代码。用户定的：在用户自己的电脑上一律关掉，App 里不给开关、也打不开（`RemoteStore.quietStatistics`，电脑说它开着就再关一次）；别人共享来的电脑不动。
+- **电脑页照它的 App 排**（用户定的，`RemoteComputerPage`）：名字和状态在上，「概览、对话、终端、文件与 Git、预览、日志」几栏，智能体一行一个（开关、重启、更新、设置），项目一张卡片；连接、模型服务、共享、改名、移除在右上角的电脑设置里（`RemoteComputerSettingsPage`）。不要改回分组列表。只照它的排法，字号用我们自己的（`docs/design` 的「正文、列表 16，次要 13–14」）：电脑名 22 粗，栏目 15，智能体、项目、会话名 16，第二行、小标题和旁边的按钮 13；照搬它的 34、17 用户嫌大。绿点只给启用的智能体，停用的不亮。智能体的标志图取自它的 iOS 客户端（`Assets.xcassets/RemoteAgents`，`RemoteAgentMark`）。
+- **会话按项目归类照它的规则**（`RemoteProjectFolders`）：智能体的 worktree（`<仓库>/.<工具>/worktrees/<名字>`）算在仓库里，系统临时文件夹、它给无项目会话开的文件夹、智能体自己的默认文件夹不算项目（归「未分组」），用户置顶或手动加的除外。会话自己的文件夹不变，只是列在仓库下面。升级 Agents Anywhere 时对一遍它 `SidebarTree.swift` 的规则。
+- **远程会话也能按住说话**：和本机会话同一个 `HoldToTalk`，用「语音输入」里选的服务，松手就发。
+- **会话列表要经得起几百个工作区、几千条会话**（一台电脑上几百上千条会话是常事）。滚动本来就是滚到哪建哪行，卡在更新：
+  - **整个列表是一条平的行清单**（`DrawerView` 的 `Line`、`LineView`）：分组标题、会话、「展开其余」、时间段标题都是其中一行，每行固定画成一个视图，会话行只存「在哪个数组的第几条」。以前按分组嵌套、每行有时一个视图有时几个，系统为了数出行数，每次更新都要把所有行建一遍：300 个工作区时电脑上每冒出一条会话，主线程忙 0.26 秒。滑动操作、长按菜单、底色一律加在行的最外层（`listed`）。
+  - 关着的抽屉里那份长列表停在收起时的样子，拉开的那一刻才更新（`DrawerWake`）。
+  - 电脑推来的变化攒 50 毫秒更新一次，会话上千时攒 300 毫秒（`RemoteStore.reindexShortly`），用户自己的操作立即生效。
+  - 排序只比排序键（`RemoteStore.ordered`，本机的 `AppModel.inListOrder` 同样），不直接挪会话本身；按项目分组在重排时做一次（`RemoteStore.byProject`）；今天、本周的界线一次更新只算一遍；列表里的时间用 `DrawerView.relative`（文案查过就记下）；`RemoteTime.date` 先手读标准格式。电脑页「对话」这类长列表用 `LazyVStack`。
+  - 改这些地方时，按 300 个项目、3000 条会话量：Debug 启动参数 `-dshPerfList YES` 让会话列表自己滚到底再滚回来，把掉帧写进文档目录的 `perf.log`；要用带优化的编译，不带优化的数没有参考价值。
+- **「新会话」直接进新会话页，设备在页面上选**（用户定的，以前先弹菜单问在哪台设备上，嫌不方便）。连着电脑时标题下面多一个设备胶囊；选了电脑，同一页换成设备、智能体、项目、权限四个胶囊，模型在顶栏（`RemoteNewSessionPage`，和本机页共用 `NewSessionHero`）。写好的草稿和附件跟着换，第一条消息发出去时才在电脑上建会话。
+  - 记住上次的选择（`RemoteStarts`）：哪台设备，以及每台电脑各自的智能体和文件夹，下次「新会话」接着用。那台电脑离线、移除了就用本机，它回来再用它；权限、模型每次从智能体自己的设置开始，不记。链接、分享、分栏自动开的空白会话始终在本机。
+  - **聊天模式只在本机**（用户定的）：切到「聊天」后没有设备、工作区、模式这几个胶囊，会话建在本机。选了电脑的页面上也有「Agent / 聊天」开关，点「聊天」带着草稿换到本机的聊天页；点回「Agent」回到上次用 Agent 的那台设备。上次停在聊天，下次「新会话」就先开本机的聊天（`RemoteStarts.next`），记住的电脑不变。
+  - 它在会话 Tab 里占一个固定的选择 id（`RemoteNewSession.selection`），导航栈不动，发送后原地换成那条会话。以后拿 `selection` 当会话 id 用的地方，改用 `shownConversation`。
+- **会话标题前是智能体的标志**（`SessionMark`，照 AA）：列表里有电脑上的会话时每一行都有，本机的会话是 DSH 的；只有本机的会话时（没连电脑，或者连着的都离线、一条会话都没有）全是同一个标志，没有用，所以不显示（用户定的），标题直接从左边线开始。运行中、没看过、等你允许一律写在右边时间的位置，有没有标志都一样。
+- **会话列表里只有会话标题是黑字**（`DrawerView`，用户嫌以前分组名和会话一样大、一样黑，看着乱）：分组名（工作区、项目、设备、时间段）是 13 号半粗灰字，不带文件夹图标，上面留空（`groupLine`）；智能体标志、时间、电脑名都是淡灰的小字，电脑名不加底色（`MachineTag`）。分组名、标志、没有标志时的标题都从同一条左边线开始，不靠缩进分层次。标题 16 号，抽屉里和它上面几行一样是 15 号。往行里加东西也用淡灰小字，别再多一种黑字或底色。
+- **我们自己的统计**（`RemoteStats`，见「使用统计」）：新加远程控制的功能，用 `RemoteStats.record` / `ended` 记一下；从这里跳出 App 的地方（它的官网、下载页、App Store、仓库、登录页、智能体官网）一律走 `RemoteExit`，记成 `remote.out.<去处>`，带 `from`。智能体只记大家都有的那些的名字，用户自己加的记 `custom`；电脑名、服务器地址、会话和文件的任何信息都不能进去。
+- **登录、配对只做一遍**（`RemoteStore.once`）：iPhone Duo 会在弹出页刚出来时重建它，任务各跑一遍会把一次性口令用掉、互相取消。弹出页挂在 `RemoteControlPage` 外层不变的那一层，不挂在欢迎页或电脑列表上。
+- **调试**：模拟器没有相机，Debug 版用 `-dshOpen remote -dshRemoteScan '<二维码内容>'` 当成扫到了这个码。端到端测试在 Docker 里起它的服务器和一台电脑，不连用户真实的电脑。升级后要走一遍的：账号和直连两种连法、配对和取消配对、审批、提问、计划、插话和排队、待办、子智能体、终端、离线再上线，以及安装智能体（看进度）、换模型服务再恢复、编排安装、`@` 引用、网页预览（要给测试服务器配 HTTPS，私有预览的 Cookie 只在 HTTPS 下有效）、云盘、超过 10 MB 的附件（加密和不加密各一次）、共享和接受共享、附近的电脑。
+
+### 反过来：让电脑控制这台设备
+
+手机作为一台设备登记进用户的 Agents Anywhere 账号，电脑经它的服务器连过来，看和操作本机的会话。默认关，界面在远程控制页的一行里（`Remote/RemoteHost.swift`、`RemoteHostViews.swift`），引擎这边是插件 `engine/plugins/ios-phone-host`。
+
+- **它出什么事都不能影响 App 自己**（用户的硬要求：对方改协议、服务器挂掉，本机会话照常，连不上就连不上）。连接、加密、协议转换全在一个单独的 worker 线程里（`host.mjs`），插件本体只管开、关和看护（`supervisor.mjs`）：没打开时连 `host.mjs` 都不加载；线程抛错、退出就隔一阵重开，几次不行就停；心跳没回应（死循环）或内存超限，从外面结束它。它和引擎只走本机 HTTP 接口，和别的客户端一样，不碰引擎内部。以后加功能都放进这个线程，插件本体不解析对方发来的任何东西。
+- **协议或版本对不上就停下**，页面写「暂时连不上，可能要更新 App」，不反复重试、不弹窗，回到 App 或换了网络时再试一次（对方可能只是在换服务器）；网络和服务器的问题按退避重试。**只有它的服务器用自己的格式回 401（`code: unauthenticated`）才算账号不认这台手机了**，App 才忘掉密钥和配对过的电脑；403、404、别处回的 401 都不算，否则它换一次接口地址，所有人的配对都没了。`engine/test/phone-host.test.mjs` 把连不上、不回应、乱数据、版本变了、凭证失效、反复断开、线程被杀和卡死都造一遍，`phone-host-engine.test.mjs` 接上真的引擎走全流程。改了 `scripts/phone-host/src` 两个都要跑。
+- **`host.mjs` 不手改**：源码在 `scripts/phone-host/src`，跑 `scripts/build-phone-host.sh` 重新打包并提交（连同 `LICENSES`），版本都钉死，运行时不下载任何代码。协议转换用的是 dsh-agent-bridge 的一部分，它写死的中文在 `build.mjs` 里换成六种语言（`src/words.ts`）；升级后它多出没翻译的中文，打包会直接报错。
+- **只给配对过的电脑**（`src/gate.ts`）：配对要在手机上允许、两边核对安全码；不加密的连接、账号共享给的人、服务器自己发起的调用一律拒绝。移除一台电脑时，它正开着的立即断。
+- **能做什么有边界**：终端、写文件、日志、网页预览这几个服务不注册，电脑上对应的栏会显示加载失败（那是它自己的文字）；文件只能看，范围是智能体的主目录和用户加的工作区，隐藏的一律不给（`src/files.ts`）。远程消息用本机能力照现有的权限和写入策略走。
+- **只列用户自己的会话**，Bot 和群聊的不列（`src/team.ts`，App 把 `teamSessionIds` 发给它；Bot 插件还没就绪、分不清时先不给）；不在任何工作区里的放在电脑的「对话」一栏。没选文件夹的新会话放进 App 的默认工作区。
+- **两个版本都有**（用户定的，主要用户在大陆版），默认关。
+- **在电脑上显示成什么靠名字**：它的服务器只收 macOS、Linux、Windows 三种设备（它自己把浏览器登记成设备时填的也是 Linux），所以登记和上报都写 macOS，默认名字写明是 iPhone、iPad 还是 iPhone Duo（`RemoteIdentity.label`）。`platform` 写别的值整个连不上（网页端也按这三个值校验，试过）。机型另外写在两处：版本号是 `3.0.0+iPhone-Duo` 这样，我们自己的 App 靠它认出另一台手机、画手机图标（`RemoteDevice.isPhone`）；`arch` 填机型，它的「系统平台」一行显示成「macOS · iPhone」。升级时看它有没有加手机这一类，加了就换上。
+- **发送方式**：从电脑发来的消息，requestId 里是 `remote`（`PromptRequest`、`input-marks.mjs` 两边都认），不给模型加任何工具、skill 或提示。
+- **在线时算进后台保活**（`BackgroundWork`），「活动」页状态卡里有一个胶囊；连着但没人配对也算，因为配对请求也要 App 醒着才收得到。
+- **未成年人模式**：打开要监护人密码；先打开、后进未成年人模式的自动暂停，要再输一次；时长用完和夜间跟 App 里的会话一起断开（`resting`）。
+- **升级 DSH、Agents Anywhere 或 dsh-agent-bridge 后**：重新打包，两份测试跑过，再用测试服务器的网页端对着模拟器走一遍：配对、列表、发消息、打断、审批、提问、计划、新建会话、重启 App 后自动接回、移除电脑。DSH 改了 `/api` 的形状，先看 `src/engine-client.ts`、`src/mirror.ts`。
 
 ## 手表 App
 
@@ -504,11 +578,11 @@ AI 可以像微信那样回一条语音：对话里是一个语音气泡，点�
 
 iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是 `sidebarAdaptable`（`MainView.tabLayout`）：「Bot · 会话 · 活动 · 探索」四个 Tab（Bot 排第一是用户定的；新装的 App 打开在 Bot，之后打开回到上次所在的 Bot 或会话页；用户固定了一个 Mini App 时，它排在最后成为第五个，见 Mini Apps 一节），模型设置、设置和 Mini Apps 都是探索页的一页：模型设置和 Mini Apps 从页面最上面的「通用」「创作」两组进入（`ModelSettingsPage`、`MiniAppsPage`），设置从探索页右上角的齿轮进入（`SettingsView`，只有这一个入口，不再有弹出页版），窄屏在底部，宽屏由系统放到顶部或换成侧边栏，Duo 展开时是右侧的竖条。宽窄切换（Duo 开合、iPad 拖窗口）不换布局，Tab 保持不变。iOS 17 的 iPhone 和 iPad 用同样四个 Tab，只是换成旧写法（`TabView` 加 `.tabItem`，`MainView.bottomTabLayout`），Tab 栏始终在底部，页面和行为与 iOS 18 起的一致：iPad 宽的时候会话和 Bot 是列表加内容并排，窄窗口（侧拉、分屏）是列表推入页面。iOS 17 的 iPad 以前另有一套常驻侧边栏加窄窗口抽屉的布局，2026-12-11 起也换成底部 Tab、旧布局的代码删掉了（用户定的：各设备一套布局，代码简单；底部 Tab 本来就是 iPadOS 17 上的标准样子）。不要再给某个系统版本或设备单做一套首页布局。iPhone Duo 只有 iOS 27，不涉及旧版本。
 
-- **iPhone 的 Tab 上还有一个左侧抽屉**（`MainView.drawerShell`，`tabDrawerOn`）：在 iPhone（含 iOS 17）和合着的 iPhone Duo 上有（Duo 的外屏就是一台手机，一展开抽屉就收起、不再出现）。展开的 Duo 和 iPad（全屏、窄窗口都是）暂时没有，保持原来的 Tab 设计：iPad 上会话 Tab 本身有列表栏，Tab 栏还能展开成系统侧边栏，再加抽屉层次太多；以后要给它们加，优先考虑往系统侧边栏里放入口。抽屉里就是 `DrawerView` 的 `sidebar` 样式，点一行切到对应的 Tab 或打开对应的页面，抽屉随之关上。抽屉里不列活动、模型设置、桌宠、插件、网页版、快捷指令、远程控制（用户定的）：它们在 Tab 或探索页里随手就到；抽屉里分四个区（用户定的），区和区之间一条细线：连接器和操控手机（不带标题）、Mini Apps、Bot、会话（后三个带标题，`zoneHeader`）。Mini Apps 只列用户自己做的（示例不列），新做的在前；Bot 区是 Bot 和群聊混在一起，最近活跃的在前，点了在 Bot Tab 里打开。这两个区默认各列 5 个，多了在下面出一行「查看全部」，点了原地展开、再点「收起」，不跳到别的页面（`zoneMoreRow`）。一个 Mini App 都没做过时，那个区只有一行「小工具和小游戏」，进 Mini Apps 整页（示例在那里）；没有 Bot 可列时 Bot 区整个不出现。探索页上写的 Mini App 个数只算用户自己做的，不算示例（`MiniAppStore.mine`）。抽屉左下角的按钮点了弹出「模型设置」（弹出页，和抽屉里的连接器一样盖在抽屉上，不推入子页面），完整的设置走探索页右上角的齿轮。
+- **iPhone 的 Tab 上还有一个左侧抽屉**（`MainView.drawerShell`，`tabDrawerOn`）：在 iPhone（含 iOS 17）和合着的 iPhone Duo 上有（Duo 的外屏就是一台手机，一展开抽屉就收起、不再出现）。展开的 Duo 和 iPad（全屏、窄窗口都是）暂时没有，保持原来的 Tab 设计：iPad 上会话 Tab 本身有列表栏，Tab 栏还能展开成系统侧边栏，再加抽屉层次太多；以后要给它们加，优先考虑往系统侧边栏里放入口。抽屉里就是 `DrawerView` 的 `sidebar` 样式，点一行切到对应的 Tab 或打开对应的页面，抽屉随之关上。抽屉里不列活动、模型设置、桌宠、插件、网页版、快捷指令、远程控制（用户定的）：它们在 Tab 或探索页里随手就到；抽屉里分四个区（用户定的），区和区之间一条细线：连接器和操控手机（不带标题）、Mini Apps、Bot、会话（后三个带标题，`zoneHeader`，15 号半粗深色，比会话下面的分组名重一级）。Mini Apps 只列用户自己做的（示例不列），新做的在前；Bot 区是 Bot 和群聊混在一起，最近活跃的在前，点了在 Bot Tab 里打开。这两个区默认各列 5 个，多了在下面出一行「查看全部」，点了原地展开、再点「收起」，不跳到别的页面（`zoneMoreRow`）。一个 Mini App 都没做过时，那个区只有一行「小工具和小游戏」，进 Mini Apps 整页（示例在那里）；没有 Bot 可列时 Bot 区整个不出现。探索页上写的 Mini App 个数只算用户自己做的，不算示例（`MiniAppStore.mine`）。抽屉左下角的按钮点了弹出「模型设置」（弹出页，和抽屉里的连接器一样盖在抽屉上，不推入子页面），完整的设置走探索页右上角的齿轮。
   - 打开有两种：每个 Tab 根页面左上角的抽屉按钮（`TabDrawerButton`，从环境值 `tabDrawer` 读，没有抽屉的布局里它是 nil，按钮不出现；固定的 Mini App 那个 Tab 由 `MiniAppScreen` 自己放，全屏打开时那个位置是图钉）；或者从屏幕左边缘往右滑（`DrawerEdgePan`）。Tab 里推入了下一级页面（会话、Bot 聊天、探索的下级页）时，左边缘右滑是系统的返回，不开抽屉（`DrawerEdgePan.pagePushed` 看当前 Tab 在 UIKit 里的导航栈有没有推入页面），回到根页面再滑才开。
   - 页面连同 Tab 栏被抽屉推开，不是盖在上面；合着的 Duo 例外，抽屉盖在页面上：它的 Tab 栏在屏幕右侧系统留的那一列里，按屏幕边缘摆放，页面推开时它不动，页面会钻到它下面；抽屉右边有一条细线，深色模式下和变暗的页面分得开。
   - **跟手时只动位置**（`DrawerSlide`）：页面和抽屉由 `MainView` 建好交进去，划动的距离是 `DrawerSlide` 自己的状态，手指每动一下只重算它，不重算抽屉的会话列表。以前这份状态在 `MainView` 里，每动一下抽屉整个列表重建一遍，真机上划起来一卡一卡的。别把跟手的状态挪回 `MainView`，也别在 `DrawerSlide` 里现建抽屉或页面。松手后的弹簧接着手指的速度走（不超过不冲过头的上限），按钮开关用同一个弹簧（`Spring.drawer`）。划开、划关时的轻震放在抽屉滑完剩下一半路程的那一刻（`DrawerSlide.tickDelay` 按弹簧公式算，松手后 0.04～0.09 秒，用户在真机上试过七成嫌晚）：放在松手时正是弹簧起步的第一帧，震一下会让起步的一点不匀显得更重；放在动画的完成回调里又太晚，没回弹的弹簧要拖很久才算结束，抽屉早就到位了；震动生成器在手指开始拉时预热。
-  - 横向滚动的东西（「活动」页那排 Mini Apps）和列表行的滑动操作都要等边缘右滑判定失败才动（`shouldBeRequiredToFailBy`），所以从最左边开始滑总是开抽屉，从行中间开始滑才是行的操作。
+  - 横向滚动的东西（「活动」页那排 Mini Apps）和列表行的滑动操作都要等边缘右滑判定失败才动（`shouldBeRequiredToFailBy`），所以从最左边开始滑总是开抽屉。列表行的操作一律放在左滑里（用户定的）：右滑留给抽屉，不要给任何行加右滑操作（`.swipeActions(edge: .leading)`）。会话、Bot、群聊的顺序一样，归档（隐藏）在最右，置顶在它左边。
   - iOS 26 上抽屉里的 `Menu` 不加 `.buttonStyle(.plain)`，系统会在标签下面垫一层灰色胶囊（玻璃按钮外面再套一圈），iOS 27 没有。以后往抽屉加菜单、按钮，在 iOS 26 上看一眼。
 - **iPhone 只支持竖屏**（`app/project.yml` 的 `UISupportedInterfaceOrientations`，iPad 四个方向照旧）。大屏 iPhone 横屏时会话 Tab 是分栏，会话页旁边的工作台在 iOS 26 起用的是系统的 inspector；切到别的 Tab 再转回竖屏，后台那个 inspector 在系统的转屏动画里被重排，App 闪退（`UISplitViewController internal inconsistency: unexpected column dimension for resizing`，栈里没有我们的代码）。横屏用得少，所以直接不支持。Duo 展开时系统不理会方向锁，照样会转，走长一点的路径（开过工作台、切过 Bot Tab、回过主屏）再转屏同样闪退，所以 Duo 上完全不用 inspector，工作台在会话旁边自己占一栏（`WorkbenchBeside` 的 `inspector`，和 iOS 26 以前的 iPad 同一套）。iPad 转屏、拖窄窗口按同样的长路径实测不会触发。不要再把 iPhone 横屏打开，要开先解决这个闪退。
 - **从一条会话换到另一条，导航栈不动，只换页里的内容。**会话 Tab 窄屏时推入的是固定的一页（`DrawerView.Route.conversation`），显示的是 `MainView.pushedSession`；在会话里点「新会话」（或分叉、从通知打开别的会话）只改 `pushedSession`，返回仍回到列表（`MainView.showInTabs`）。动导航栈的几种做法都试过，都不行：每条会话一页、把 `[旧会话]` 原地换成 `[新会话]`，真机上（iPhone 14 Pro Max、iOS 27.2.1）有时不重画，旧页面一直留着，像点了没反应；先推入新会话、再去掉下面的旧会话，去掉时系统会播一次返回动画，新页面闪出去又回来，不带动画则新页面被重建、空白一下；把下面那页换成列表的替身、返回后再清掉，清的那一步系统的栈没跟上，之后返回会落到空白页。会话页在会话已在列表里时，出现前就同步接上会话（`ConversationView.hold`），所以原地换内容时不会先空白一帧。
@@ -519,7 +593,7 @@ iOS 18 起，iPhone、iPhone Duo、iPad 共用一套系统 `TabView`，样式是
 - **iPhone Duo 开合时 Tab 界面按尺寸重建**（`tabLayout` 上的 `.id(ThisDevice.isDuo ? layoutWidth : nil)`）。Duo 展开后，右侧那一列同时放 Tab 栏和导航栏按钮，系统只在 Tab 界面创建时安排这一列：合着启动、再展开，会话一侧的新会话和工作台按钮会丢。Tab、各 Tab 的导航路径和当前会话都存在外层。
   - `DuoPages` 在开合前记下哪些会话开着工作台。重建后按原来的规则重新判断工作台放在旁边还是弹出。
   - 普通会话、Bot 私聊和群聊共用的 `TimelineList` 只在 Duo 上记录各行在内容中的位置。滚动停下时，记住屏幕中间那行的 ID 和读到这一行的比例。等到切换分栏再量，旧页面可能已经按过渡宽度重新换行了。开合时 `DuoPages` 只把前台会话的位置和已绘制范围交给新页面，在底部的照常跟随最新消息。新旧页面可能短暂共存，也可能先关后开。后者要等新页面接手再释放旧页面持有的会话，否则重新订阅时只有最近一页，翻到的旧消息会丢。如果新页面没打开，两秒后释放。
-- **弹出页的顶栏放着自己的按钮时不让系统收起**（`Theme.swift` 的 `steadyBar()`）。iOS 27 在 iPhone Duo 外屏上，弹出页（sheet）的顶栏随内容往下滚会被系统收起：先变虚、再整个变空。输入框获得焦点时页面会自己滚一下，所以键盘一弹，取消、开始、保存、✕ 就跟着没了（「在电脑上新建会话」、新建 Bot 都中过）。主页面在 Duo 上用右侧竖条，不受影响。`saveToolbar`、`editPage`、`closeButton`（含 `SheetStack`）已经带上它；自己往弹出页顶栏放取消、确认、关闭按钮时，在那一页加 `.steadyBar()`。它只管所在那一页：要加在 `NavigationStack` 里面的页面上，加在 sheet 外层没用，推入的下级页要自己加。
+- **弹出页的顶栏放着自己的按钮时不让系统收起**（`Theme.swift` 的 `steadyBar()`）。iOS 27 在 iPhone Duo 外屏上，弹出页（sheet）的顶栏随内容往下滚会被系统收起：先变虚、再整个变空。输入框获得焦点时页面会自己滚一下，所以键盘一弹，取消、开始、保存、✕ 就跟着没了（新建 Bot、以前的「在电脑上新建会话」弹出页都中过）。主页面在 Duo 上用右侧竖条，不受影响。`saveToolbar`、`editPage`、`closeButton`（含 `SheetStack`）已经带上它；自己往弹出页顶栏放取消、确认、关闭按钮时，在那一页加 `.steadyBar()`。它只管所在那一页：要加在 `NavigationStack` 里面的页面上，加在 sheet 外层没用，推入的下级页要自己加。
 - **iPadOS 18 的顶部 Tab 栏会盖住分栏的导航栏**：全宽页面系统会自己把标题挪到第二行，分栏（会话 Tab 的列表和对话）不会，标题、模型选择器、左上角按钮都被挡住。所以 iOS 18–25 的 iPad 上，Tab 栏浮在顶部时会话和 Bot 的分栏整体下移一行（`MainView` 的 `BelowFloatingTabBar`，改的是 UIKit 分栏控制器的安全区，SwiftUI 的 inset、padding 挪不动这层导航栏），切成侧边栏时再收回。iOS 26 起系统自己处理。以后在 Tab 里再放分栏，也要套上它。
 - **iPadOS 27 给分栏让出顶部 Tab 栏有两种摆法，要固定成一种。**某个 Tab 第一次显示时，系统把整个分栏放在 Tab 栏下面；切走再切回来，改成分栏顶到 Tab 栏底下、两栏的导航栏各自下移。前一种会零碎地变成后一种：收起左侧列表、弹出带键盘的表单之后，两栏的标题行先各自下移一行，分栏却还停在 Tab 栏下面，于是标题行整体低一行，要切一次 Tab 才恢复。`BelowFloatingTabBar` 在 iOS 27 上发现页面处在前一种时，让它重算一次安全区，直接进入后一种（`SplitBelowTabBar.settle`）。iPadOS 26.4 上没有这个现象，所以只在 iOS 27 起这样做。
 - **iPadOS 26 起，竖屏把 Tab 栏展开成侧边栏再收回后，分栏两栏的导航栏会留在 Tab 栏下面。**竖屏时侧边栏是盖在页面上的浮层，收回后系统没有再把两栏的导航栏往下挪：标题、模型选择器、左上角按钮被 Tab 栏盖住，切 Tab 不恢复，要把左侧列表收起再展开才好（iPadOS 26.4 和 27.2 都有）。在这个侧边栏里点选一个还没显示过的 Tab，它一出来也是这样。横屏时侧边栏是并排的第三栏，没有这个问题。`BelowFloatingTabBar` 发现自己所在的那一栏处在这种状态时（Tab 栏浮在顶部，它的高度既不在页面的安全区里，也不在这一栏的安全区里），让页面重算一次安全区（`SplitBelowTabBar` 的 `uncover`）。侧边栏还在收回的途中重算不起作用，所以隔一小会儿再试，连续无效到一定次数就停。
@@ -648,7 +722,7 @@ App 把使用统计直接发给 Fish Pocket 服务那边自己部署的 Umami（
 - **发到哪**：`<FISH_POCKET_STATS_URL>/api/batch`，用本版本在统计里的网站 ID。两个都是构建设置（`FISH_POCKET_STATS_URL`、`FISH_POCKET_STATS_WEBSITE`，写进 Info.plist 的 `FishPocketStatsURL`、`FishPocketStatsWebsite`；云端从工作流的环境变量读，本地从 `.env.local` 读，和服务地址一样）。统计地址和服务地址分开设，两个版本可以共用一套统计。有一个没带，构建就不发，设置里也没有这个开关。App 直接说 Umami 的格式，以后换统计服务要发版。
 - **默认关闭，用户自己打开**：登录页的登录按钮上面有一个「允许发送使用统计」的勾选框（`StatsConsent`，两个版本都有，不勾也能登录），和「设置 → 使用统计」是同一个开关。只有用户勾了、打开了才发，以后也别改成默认开。关掉时还没发的一起丢掉。大陆版同意隐私政策之前什么都不发（`PrivacyConsent`）。勾选框只有一行，写明不含聊天和用户写的内容；只记功能的使用和出错情况这些细节写在设置里的说明和隐私政策里。
 - **用户的操作一次一条，Agent 的合并计数**：用户自己做的事用 `Telemetry.record("功能.细分")`，一次一条、带它发生的时间；页面出现在屏幕上用 `Telemetry.view`，记成 Umami 的页面浏览：窗口回到前台时的当前 Tab、每次切 Tab，以及主要页面每次出现（页面上加 `.statsPage("名字")`，名字是一个小写词，可以带 `-`）。Agent 做的事（工具调用 `tool.*`、工具出错 `tool.*.error`、命令 `cmd.*`、回合结果 `turn.*`、回合由什么开始 `turn.from.*`）在引擎里数（`engine/plugins/ios-telemetry`），见下一条。另有启动 `app.launch`、每天一次的概况 `config`（见「每天的概况」）。
-- **Agent 做的事在引擎里数**：定时任务、聊天软件发来的消息、群聊成员、Bot 的后台任务都在没人打开的会话里跑，App 看不到，所以 `ios-telemetry` 插件听所有会话的事件，按名字累计，存在 `$DSH_IOS_DATA/telemetry-counts.json`（引擎重启不丢）。App 每次发送前调 `GET /api/ios-telemetry?enabled=1` 取走总数、引擎清零，再按 `Telemetry.count` 发出去：一项一条，`count` 是次数，时间是取走的那一刻（`TelemetryUpload.counted`）。统计关着时 App 调 `?enabled=0`，引擎清掉总数、不再计数；引擎连上时也同步一次开关（`Telemetry.engineConnected`）。工具名和命令的规则只在插件里：连接器的工具一律记 `tool.mcp`，`bash` 只认插件 `COMMANDS` 里的命令和 `device` 的能力名（`engine/test/ios-telemetry.test.mjs` 查这份能力名和 `device` 的能力表一致），别的命令不记名字。`turn.from.*` 是开始这一轮的来源：`app`、`im`（聊天软件）、`api`（Bot API）、`web`（别的客户端）、`schedule`、`group`（群聊转给成员）、`team`（DS Bot 别的转交）、`subagent`、`call-idle`、`other`。生图没成功的另记原因 `image.failed.<fish|own>.<原因>`（批量的一张一条）：插件只给一段文字，`image-failures.mjs` 读它归成固定的一类（`no-key`、`balance`、`moderation` 等），文字本身不记。App 的失败卡片按同样的分类给出路（`Models/ImageGenFailure.swift`），两边都用 `engine/test/fixtures/image-gen-failures.json` 里的原文测，升级 dsh-image-gen 后对一遍它的报错有没有变。
+- **Agent 做的事在引擎里数**：定时任务、聊天软件发来的消息、群聊成员、Bot 的后台任务都在没人打开的会话里跑，App 看不到，所以 `ios-telemetry` 插件听所有会话的事件，按名字累计，存在 `$DSH_IOS_DATA/telemetry-counts.json`（引擎重启不丢）。App 每次发送前调 `GET /api/ios-telemetry?enabled=1` 取走总数、引擎清零，再按 `Telemetry.count` 发出去：一项一条，`count` 是次数，时间是取走的那一刻（`TelemetryUpload.counted`）。统计关着时 App 调 `?enabled=0`，引擎清掉总数、不再计数；引擎连上时也同步一次开关（`Telemetry.engineConnected`）。工具名和命令的规则只在插件里：连接器的工具一律记 `tool.mcp`，`bash` 只认插件 `COMMANDS` 里的命令和 `device` 的能力名（`engine/test/ios-telemetry.test.mjs` 查这份能力名和 `device` 的能力表一致），别的命令不记名字。`turn.from.*` 是开始这一轮的来源：`app`、`remote`（用户的电脑）、`im`（聊天软件）、`api`（Bot API）、`web`（别的客户端）、`schedule`、`group`（群聊转给成员）、`team`（DS Bot 别的转交）、`subagent`、`call-idle`、`other`。生图没成功的另记原因 `image.failed.<fish|own>.<原因>`（批量的一张一条）：插件只给一段文字，`image-failures.mjs` 读它归成固定的一类（`no-key`、`balance`、`moderation` 等），文字本身不记。App 的失败卡片按同样的分类给出路（`Models/ImageGenFailure.swift`），两边都用 `engine/test/fixtures/image-gen-failures.json` 里的原文测，升级 dsh-image-gen 后对一遍它的报错有没有变。
 - **什么时候发**：App 在前台时每 45 秒一次，攒满 30 条马上发，离开前台再发一次，一批最多 100 条；没网、服务停了、被限流（5xx、429）时留在手机上（Application Support 的 `telemetry-pending.json`，最多 1000 条）下次再发，别的错误（格式不对）丢掉不重发。
 - **统计里不放账号，不带 IP**：发给统计的不带运行时密钥，也不带任何账号信息，只带一个随机的安装 ID（UserDefaults 里，删 App 重装就换）。Umami 按 IP、User-Agent 和 `id` 算访客，所以 IP 和 User-Agent 都填固定值（`TelemetryUpload.ip`、`userAgent`），`id` 填安装 ID：同一个安装换网络、升级都是同一个访客，Umami 也不按 IP 查地区。Bundle ID 记在 hostname，版本和 build 记在 tag。
 - **按账号查靠服务端的对照表**：登录了 Fish Pocket 账号、统计开着时，App 每天最多一次（换了账号立刻）调 `POST /v1/telemetry/install`（带 session，`{installId}`），服务端记下这个安装 ID 属于哪个账号，注销账号时删掉（`Telemetry.linkToday`，账号由 `AppModel` 通过 `Telemetry.shared.account` 给）。失败了十分钟后再试。账号只进这张表，不进发给统计的事件。
@@ -661,6 +735,7 @@ App 把使用统计直接发给 Fish Pocket 服务那边自己部署的 Umami（
   - 语音：发起通话 `call.<session|bot>`、结束 `call.end`（`by`：用户、对方挂断、没人说话、被系统打断；`seconds`）、失败 `call.failed`（`kind`：没设置好、麦克风、识别、合成被拒、音频，以及接入方式被拒的具体原因：Fish Pocket 余额不足 `balance`、没绑定手机号 `phone`、登录失效 `signed-out`、自己的 Key 无效 `invalid-key`、Key 没被接受 `key-rejected`、所选计费方式没有额度 `no-quota`；`seconds`）；按住说话失败 `voice-input.failed`（`line`：`deepseek`、`own`、`fish`；`kind`）；朗读 `readaloud`、语音消息 `voicemsg.play`。
   - Mini App（示例按 id，用户自己做的只记 `miniapp.mine`）、插件安装和更新的结果 `plugin.<install|update>.<done|failed|cancel>`、操控手机 `phone-control.<start|stop>`。
   - 出错：引擎启动 `engine.ready`（`ms`：启动用了多久）、`engine.restart`、`engine.stalled`、`engine.exited`、`engine.install-failed`、`engine.unsupported`；连 Fish Pocket 服务失败按接口和状态计数 `fp.fail.<接口>.<状态码或网络错误>`：网络错误分 `offline`、`timeout`、`lost`、`dns`、`refused`、`tls`，别的记成 `net<错误码>`（`FishPocketHTTP.networkFailure`）；请求被取消的（页面离开屏幕时 `.task` 会取消它）不算失败，登录过期的 401 要等刷新也失败了才算（`renewsOn401`）。
+  - 远程控制 `remote.*`（`RemoteStats`）：开始连接 `remote.connect.start`（`way`：扫码、云端账号、自己的服务器、直连、接受共享）、登录 `remote.signin`、配对 `remote.pair`、附近的电脑 `remote.nearby`，新建会话 `remote.new`、发消息 `remote.send`（哪种智能体、几个附件、几个引用、插话还是排队）、回应 `remote.answer`，以及 Git、预览、导出、云盘、共享、编排、智能体和模型服务的操作，让电脑控制这台设备 `remote.host.*`；失败的在后面加 `.failed`，带错误种类。跳出 App 的 `remote.out.<site|download|app|repository|login|agent-site|agent-login|request|preview>`，`from` 是在哪一页点的。
   - 从 App 外面进来：链接 `open.link.<打开的东西>`（小组件、主屏幕图标、NFC、灵动岛）、快捷指令和 Siri `open.shortcut.<打开的东西>`、系统分享 `share.<去处>`（带文件个数）。点通知打开的分不出来，没记。
 
   以后新加用户能感知的功能，在它的入口加一个 `record`；新加主要页面，加 `.statsPage`。

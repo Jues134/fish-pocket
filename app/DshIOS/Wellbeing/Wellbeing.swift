@@ -852,6 +852,8 @@ final class Wellbeing {
 
     /// Minor mode closes the app: the day's time is used up, or it is night.
     var locked: Bool { limitReached || nightLocked }
+    /// For what goes on off screen, where the time in use is not followed (`RemoteHost`).
+    func recheckLocked() { if minorOn { refreshLimit(now: .now) } }
 
     /// Minor mode's night: from 22:00 until 6:00.
     private static let nightStarts = 22

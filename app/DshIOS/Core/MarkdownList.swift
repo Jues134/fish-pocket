@@ -14,6 +14,9 @@ enum MarkdownList {
         /// The number it is shown with; nil for a bullet.
         var number: Int?
 
+        /// Neither a task nor numbered.
+        var isBullet: Bool { checked == nil && number == nil }
+
         /// What goes before the text: a box for a task, the number, or a bullet.
         var mark: String { checked.map { $0 ? "☑︎" : "☐" } ?? number.map { "\($0)." } ?? "•" }
     }

@@ -108,16 +108,7 @@ struct AgentPresetChip: View {
         Group {
             if !catalog.options.isEmpty && !shown.isEmpty {
                 Button { choosing = true } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "cpu").foregroundStyle(Palette.secondary)
-                        Text(catalog.name(of: shown)).foregroundStyle(Palette.ink).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(Palette.secondary)
-                    }
-                    .font(.subheadline)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 36)
-                    .background(Palette.field, in: Capsule())
-                    .hitTarget()
+                    NewSessionChip(title: catalog.name(of: shown), systemImage: "cpu")
                 }
                 .buttonStyle(.plain)
                 .disabled(catalog.visible.isEmpty)
@@ -164,6 +155,8 @@ struct ChatModeSwitch: View {
     /// The preset picked here and not yet reported back by the session (`ConversationView`'s, which
     /// hides the mode chip in chat).
     @Binding var pending: String?
+    /// Back to Agent somewhere else than here (the computer Agent was last used on); false, and it is here.
+    var agentElsewhere: () -> Bool = { false }
     @Environment(AppModel.self) private var app
     @State private var switching = false
 
@@ -186,15 +179,47 @@ struct ChatModeSwitch: View {
 
     var body: some View {
         if catalog.hasChat {
-            HStack(spacing: 2) {
-                segment(String(localized: "Agent"), icon: "sparkles", on: !chat) { pick(AgentPresetCatalog.agentPreset(catalog)) }
-                segment(String(localized: "聊天"), icon: "bubble.left", on: chat) { pick(AgentPresetCatalog.chat) }
+            ModeSegments(chat: chat) { chat in
+                if chat { pick(AgentPresetCatalog.chat) } else if !agentElsewhere() { pick(AgentPresetCatalog.agentPreset(catalog)) }
             }
-            .padding(3)
-            .background(Palette.field, in: Capsule())
             .disabled(switching)
-            .animation(.snappy(duration: 0.2), value: chat)
         }
+    }
+
+    private func pick(_ preset: String) {
+        let before = pending
+        pending = preset
+        switching = true
+        Task {
+            defer { switching = false }
+            do {
+                try await app.client.call("agentPresets/select", ["agentId": .string(sessionId), "agentPreset": .string(preset)])
+                Self.remembersChat = preset == AgentPresetCatalog.chat
+            } catch {
+                pending = before
+                let reason = (error as? EngineError)?.detail["details"]["reason"].string ?? error.localizedDescription
+                Haptics.error()
+                app.showToast(String(localized: "无法切换到「\(catalog.name(of: preset))」：\(reason)"), tone: .warning, duration: 8)
+            }
+        }
+    }
+}
+
+/// Agent or 聊天, as the new-conversation page offers them: on this phone (`ChatModeSwitch`), and on
+/// a computer (`RemoteNewSessionPage`), where it is Agent and 聊天 leads back to this phone.
+struct ModeSegments: View {
+    let chat: Bool
+    /// The other one was tapped: true is 聊天.
+    let pick: (Bool) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            segment(String(localized: "Agent"), icon: "sparkles", on: !chat) { pick(false) }
+            segment(String(localized: "聊天"), icon: "bubble.left", on: chat) { pick(true) }
+        }
+        .padding(3)
+        .background(Palette.field, in: Capsule())
+        .animation(.snappy(duration: 0.2), value: chat)
     }
 
     private func segment(_ title: String, icon: String, on: Bool, action: @escaping () -> Void) -> some View {
@@ -215,24 +240,6 @@ struct ChatModeSwitch: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text("模式：\(title)"))
         .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private func pick(_ preset: String) {
-        let before = pending
-        pending = preset
-        switching = true
-        Task {
-            defer { switching = false }
-            do {
-                try await app.client.call("agentPresets/select", ["agentId": .string(sessionId), "agentPreset": .string(preset)])
-                Self.remembersChat = preset == AgentPresetCatalog.chat
-            } catch {
-                pending = before
-                let reason = (error as? EngineError)?.detail["details"]["reason"].string ?? error.localizedDescription
-                Haptics.error()
-                app.showToast(String(localized: "无法切换到「\(catalog.name(of: preset))」：\(reason)"), tone: .warning, duration: 8)
-            }
-        }
     }
 }
 

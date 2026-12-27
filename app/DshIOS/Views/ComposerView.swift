@@ -1023,7 +1023,7 @@ extension View {
     func fittedSheet() -> some View { modifier(FittedSheet()) }
 }
 
-private extension View {
+extension View {
     /// The bar's buttons step aside while it is held: still there, so nothing moves.
     func holdHidden(_ hidden: Bool) -> some View {
         opacity(hidden ? 0 : 1).allowsHitTesting(!hidden)

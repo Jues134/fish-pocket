@@ -84,28 +84,24 @@ struct QuoteRail: View {
 
 /// A message of the user's with its quotes recognized (`MessageQuotes.segments`); a message
 /// without any is the one `Text` it always was. `lineLimit` folds each run of text.
-/// With `pick` its runs of text can be picked from in place (`InlineSelection`), in that style.
+/// With `pickId` its runs of text can be picked from in place (`InlineSelection`), set as `bubbleText` sets them.
 struct QuotedText: View {
     let text: String
     var lineLimit: Int?
-    var pick: Pick?
-
-    struct Pick {
-        let id: String
-        var style: UIFont.TextStyle = .body
-        var lineSpacing: CGFloat = 3
-    }
+    var pickId: String?
 
     @Environment(\.inlineSelection) private var selection
     @Environment(\.selectionGroup) private var group
     @Environment(\.userBubbleTint) private var tint
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let segments = MessageQuotes.segments(text)
         if segments.count == 1, case .text(let only) = segments[0] {
             run(only, 0)
         } else {
-            VStack(alignment: .leading, spacing: 6) {
+            // The quotes keep the pace of the lines around them.
+            VStack(alignment: .leading, spacing: ReadingType.at(dynamicTypeSize).lineSpacing) {
                 ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
                     switch segment {
                     case .quote(let quote): QuotePreview(text: quote)
@@ -117,20 +113,20 @@ struct QuotedText: View {
     }
 
     private func run(_ text: String, _ index: Int) -> some View {
-        let block = pick.map { "\($0.id)-\(index)" }
+        let block = pickId.map { "\($0)-\(index)" }
         #if DEBUG
         let _ = PickProbe.offer(text, selection: selection, group: group, block: block)
         #endif
         return Group {
-            if let pick, PickingState(selection: selection, group: group).block(block) {
+            if PickingState(selection: selection, group: group).block(block) {
                 Text(text).lineLimit(lineLimit)
-                    .pickedOver(RenderedText.plain(text, .init(font: RenderedText.font(pick.style), color: tint.map { UIColor($0.text) } ?? .label,
-                                                               lineSpacing: pick.lineSpacing, dark: false)),
+                    .pickedOver(RenderedText.plain(text, .init(font: RenderedText.font(.body), color: tint.map { UIColor($0.text) } ?? .label,
+                                                               lineSpacing: ReadingType.at(dynamicTypeSize).lineSpacing, dark: false)),
                                 lineLimit: lineLimit, tint: tint.map { UIColor($0.text) })
             } else {
                 Text(text).lineLimit(lineLimit)
             }
         }
-        .doubleTapToPick(pick != nil ? selection : nil, group: group, block: block)
+        .doubleTapToPick(pickId != nil ? selection : nil, group: group, block: block)
     }
 }

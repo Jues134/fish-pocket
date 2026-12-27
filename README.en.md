@@ -137,9 +137,9 @@ The backend is the open-source [DS Bot](https://github.com/Fei2411/DS-Bot). Fish
 
 ## Remote control
 
-The agents on your computers and servers are in reach too. Sign in to [Agents Anywhere](https://github.com/anywhere-labs/Agents-Anywhere) and the Codex, Claude Code and DeepSeek Harness sessions on those machines appear in the same session list as the sessions on the device: follow their progress, keep the conversation going, answer approvals, stop a run, or start a new session on that machine. The Lock Screen, Dynamic Island and widgets treat remote sessions the same as local ones.
+The agents on your computers and servers are in reach too. Connect through [Agents Anywhere](https://github.com/anywhere-labs/Agents-Anywhere) 3 and the Codex, Claude Code and DeepSeek Harness sessions on those machines appear in the same session list as the sessions on the device: follow their progress, keep the conversation going, step in or queue a message while the agent works, answer approvals and questions, and see its to-dos and subagents. You can also start a new session on that machine, browse its files, see its Git changes, use its terminal and preview a web page it is running. Installing agents, switching the model service they use, having agents hand work to each other, moving files through a cloud drive and sharing a computer with someone else are all done from the phone too. The Lock Screen, Dynamic Island and widgets treat remote sessions the same as local ones.
 
-On a personal computer, install the Agents Anywhere desktop app and sign in from Fish Pocket with a QR code; no public IP needed. A cloud server without a desktop runs its Connector instead. The phone and the machine talk through an Agents Anywhere server, either its cloud service or one you host. It is optional: nothing happens until you sign in, and sessions on the device stay on the device. For the steps, see the [remote control guide](docs/remote-control.md) (in Chinese).
+On a personal computer, install the Agents Anywhere desktop app and scan its QR code from Fish Pocket; no public IP needed. A cloud server without a desktop uses its command line instead. Signed in to an account, the phone and the machine talk through an Agents Anywhere server, either its cloud service or one you host; on the same Wi-Fi or Tailscale network they can also connect directly, with no account. Sessions are kept on the computer and the server keeps none of their content; with end-to-end encryption on, it cannot read them either. It is optional: nothing happens until you connect a computer, and sessions on the device stay on the device. For the steps, see the [remote control guide](docs/remote-control.md) (in Chinese).
 
 ## Compared with the official DSH Web UI
 
@@ -232,7 +232,7 @@ Not to us unless you sign in to a Fish Pocket account. Sessions and workspaces s
 
 When you chat on Fish Pocket credits, requests pass through the Fish Pocket servers to the provider of the DeepSeek models; to comply with the government's security assessment rules, the servers have to keep the text of the messages you send and access logs for six months, but not the model's replies, and the message text is also sent to Tencent Cloud for a content safety review; see the [privacy policy](PRIVACY.md).
 
-Remote control is the exception, and only once you sign in to it: sessions on your computers travel through an Agents Anywhere server (its cloud service or one you host). Sessions on the device are not affected. For connecting a computer or a cloud server, see the [remote control guide](docs/remote-control.md) (in Chinese).
+Remote control is the exception, and only once you connect a computer: its sessions travel through an Agents Anywhere server (its cloud service or one you host), or directly when both are on the same network. Sessions on the device are not affected (you can also let a paired computer control this device; off by default). For connecting a computer or a cloud server, see the [remote control guide](docs/remote-control.md) (in Chinese).
 
 ### Can the agent see my calendar, health data and photos?
 

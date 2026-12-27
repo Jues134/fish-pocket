@@ -288,7 +288,7 @@ final class LiveActivityController {
         let id = RemoteStore.selection(session.id)
         let request = session.waiting ? app.remote.requests[session.id] : nil
         let place = "\(session.agentTag) · \(app.remote.deviceName(of: session))"
-        return State(phase: phase, sessionId: id, title: session.displayTitle, others: 0, detail: request?.summary ?? place,
+        return State(phase: phase, sessionId: id, title: session.displayTitle, others: 0, detail: request?.line ?? place,
                      approval: request?.quickAnswers == nil ? nil : request.map { .init(eventId: $0.id, agentId: id) }, startedAt: .now)
     }
 

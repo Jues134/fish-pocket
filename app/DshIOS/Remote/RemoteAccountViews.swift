@@ -1,30 +1,56 @@
-import AVFoundation
+import SafariServices
 import SwiftUI
 
-/// 远程控制: before signing in, what it is and how to connect; after, the account and its computers.
-/// It is a page of 设置 and the sheet the sidebar opens.
+/// 远程控制: before anything is connected, what it is and how to connect; after, the computers.
+/// It is a page of 探索 and the sheet other places open.
 struct RemoteControlPage: View {
     @Environment(AppModel.self) private var app
+    @State private var connecting: RemoteConnecting?
 
     var body: some View { statsBody.statsPage("remote") }
 
-    @ViewBuilder private var statsBody: some View {
-        Group {
-            if app.remote.signedIn { RemoteDevicesList() } else { RemoteSignInPage() }
+    private var statsBody: some View {
+        // The sheet hangs on the stack, not on what is in it: connecting the first computer swaps
+        // one page for the other, and a sheet that hung on the page would lose who closes it.
+        ZStack {
+            if app.remote.signedIn { RemoteComputersList(connecting: $connecting) } else { RemoteWelcomePage(connecting: $connecting) }
         }
         .navigationTitle("远程控制")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $connecting) { $0.sheet }
+        .onChange(of: connecting) { _, way in if let way { RemoteStats.record("connect.start", ["way": .string(way.rawValue)]) } }
+        #if DEBUG
+        // Opens the scanner with the text it is to have read (`RemoteScanSheet`).
+        .onAppear { if RemoteScanSheet.held != nil, !Self.scanned { Self.scanned = true; connecting = .scan } }
+        #endif
+    }
+
+    #if DEBUG
+    private static var scanned = false
+    #endif
+}
+
+/// The ways to connect, each a sheet of its own.
+enum RemoteConnecting: String, Identifiable {
+    case scan, cloud, server, address, share
+    var id: String { rawValue }
+
+    @ViewBuilder var sheet: some View {
+        switch self {
+        case .scan: RemoteScanSheet()
+        case .cloud: RemoteSignInSheet(cloud: true)
+        case .server: RemoteSignInSheet(cloud: false)
+        case .address: RemoteAddressSheet()
+        case .share: RemoteShareAcceptSheet()
+        }
     }
 }
 
-// MARK: Signing in
-
-/// What remote control does, what it needs on the computer, and the two ways to sign in.
-private struct RemoteSignInPage: View {
+/// What remote control does, what it needs on the computer, and the ways to connect.
+private struct RemoteWelcomePage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
-    @State private var scanning = false
-    @State private var typing = false
+    @Binding var connecting: RemoteConnecting?
 
     var body: some View {
         List {
@@ -38,16 +64,17 @@ private struct RemoteSignInPage: View {
                         .lineSpacing(2)
                 }
                 .padding(.vertical, 6)
-                if app.remote.expired {
-                    Label("登录已失效，请重新登录。", systemImage: "exclamationmark.triangle").font(.subheadline).foregroundStyle(Palette.waiting)
-                }
+                RemoteSignInNote()
             }
             .groupedRow()
 
             Section {
-                step(1, "在电脑上安装 Agents Anywhere 并登录", "它是开源的桌面应用，负责把电脑上的智能体接到你的账号。") {
+                RemoteStepRow(number: 1, title: "在电脑上安装 Agents Anywhere 3 并登录", detail: "要 3.0 或更新的版本，2.0 连不上，装着 2.0 的请先升级。它是开源的桌面应用，负责把电脑上的智能体接过来。") {
                     // What step 1 installs: its download sits in the step, not as a row after step 3.
-                    Button { openURL(RemoteStore.Links.download) } label: {
+                    Button {
+                        RemoteExit.download.count(from: "welcome-step")
+                        openURL(RemoteStore.Links.download)
+                    } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "arrow.down.circle")
                             Text("下载 Agents Anywhere")
@@ -56,57 +83,78 @@ private struct RemoteSignInPage: View {
                     .buttonStyle(.capsule(.secondary, height: 34, fill: false))
                     .padding(.top, 6)
                 }
-                step(2, "在它的「设置 → 连接手机」里点「开始连接」", "电脑上会显示一个登录二维码。")
-                step(3, "回到这里扫码", "在电脑上确认后就连上了。")
+                RemoteStepRow(number: 2, title: "点它侧边栏里的「手机连接」", detail: "电脑上会显示一个二维码。")
+                RemoteStepRow(number: 3, title: "回到这里扫码", detail: "在电脑上确认后就连上了。")
             } header: {
                 Text("怎么连接")
             }
             .groupedRow()
 
             Section {
-                Button { Haptics.tap(); scanning = true } label: {
-                    Label("扫码登录", systemImage: "qrcode.viewfinder").font(.callout.weight(.semibold)).foregroundStyle(Palette.ink)
+                Button { Haptics.tap(); connecting = .scan } label: {
+                    Label("扫码连接", systemImage: "qrcode.viewfinder").font(.callout.weight(.semibold)).foregroundStyle(Palette.ink)
                 }
-                Button { typing = true } label: {
-                    Label("用邮箱和密码登录", systemImage: "envelope").foregroundStyle(Palette.ink)
-                }
+                row("在浏览器里登录账号", "person.crop.circle", .cloud)
+                row("登录自己部署的服务器", "server.rack", .server)
+                row("不用账号，直接连接电脑", "wifi", .address)
             } footer: {
-                Text("远程控制通过开源项目 Agents Anywhere 实现。会话内容经它的服务器转发：官方云服务，或你自己部署的服务器。本机的会话不受影响，也不会上传。")
+                Text("远程控制通过开源项目 Agents Anywhere 实现。会话保存在你的电脑上，服务器只负责登录和转发，不保存会话内容；电脑开了端到端加密或者直接连接时，服务器也看不到内容。本机的会话不受影响，也不会上传。")
             }
             .groupedRow()
 
+            RemoteHostRow()
+
             Section {
-                link("Agents Anywhere 官网", "globe", RemoteStore.Links.site)
-                link("开源仓库", "chevron.left.forwardslash.chevron.right", RemoteStore.Links.repository)
-                link("Agents Anywhere 的 iOS App", "arrow.up.forward.app", RemoteStore.Links.app)
-            } footer: {
-                Text("添加智能体、模型配置、终端等更完整的功能在 Agents Anywhere 自己的 App 里。")
+                RemoteLinkRow(title: "Agents Anywhere 官网", icon: "globe", exit: .site, from: "welcome")
+                RemoteLinkRow(title: "开源仓库", icon: "chevron.left.forwardslash.chevron.right", exit: .repository, from: "welcome")
+                RemoteLinkRow(title: "Agents Anywhere 的 iOS App", icon: "arrow.up.forward.app", exit: .app, from: "welcome")
             }
             .groupedRow()
         }
         .groupedList()
-        .sheet(isPresented: $scanning) { RemoteScanSheet() }
-        .sheet(isPresented: $typing) { RemotePasswordSheet() }
     }
 
-    private func step(_ number: Int, _ title: LocalizedStringKey, _ detail: LocalizedStringKey,
-                      @ViewBuilder action: () -> some View = { EmptyView() }) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(verbatim: "\(number)").font(.footnote.weight(.semibold).monospacedDigit()).foregroundStyle(Palette.onInk)
-                .frame(width: 22, height: 22).background(Palette.ink, in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink)
-                Text(detail).font(.footnote).foregroundStyle(Palette.secondary)
-                action()
-            }
+    private func row(_ title: LocalizedStringKey, _ icon: String, _ way: RemoteConnecting) -> some View {
+        Button { connecting = way } label: { Label(title, systemImage: icon).foregroundStyle(Palette.ink) }
+    }
+}
+
+/// Why a sign-in of before no longer holds.
+struct RemoteSignInNote: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if app.remote.outdated {
+            Label("Agents Anywhere 升级到了 3.0，和 2.0 不通用，以前的账号要重新注册。请把电脑上的也升级到 3.0，再重新连接一次。", systemImage: "arrow.up.circle")
+                .font(.subheadline).foregroundStyle(Palette.ink)
+        } else if app.remote.expired {
+            Label("登录已失效，请重新登录。", systemImage: "exclamationmark.triangle").font(.subheadline).foregroundStyle(Palette.waiting)
         }
-        .padding(.vertical, 2)
-        // Every step's separator starts at its number, whatever the step holds.
-        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
+}
 
-    private func link(_ title: LocalizedStringKey, _ icon: String, _ url: URL) -> some View {
-        Button { openURL(url) } label: {
+extension View {
+    /// A short sheet that comes up over another of remote control's: half the height to begin with,
+    /// but whole on iPad, where a half one hangs across the lower edge of the sheet below.
+    func remoteDetents() -> some View {
+        presentationDetents(UIDevice.current.userInterfaceIdiom == .pad ? [.large] : [.medium, .large])
+    }
+}
+
+struct RemoteLinkRow: View {
+    let title: LocalizedStringKey
+    let icon: String
+    let exit: RemoteExit
+    /// The page the row is on, for the statistics.
+    let from: String
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button {
+            guard let url = exit.url else { return }
+            exit.count(from: from)
+            openURL(url)
+        } label: {
             HStack {
                 Label(title, systemImage: icon).foregroundStyle(Palette.ink)
                 Spacer()
@@ -116,438 +164,199 @@ private struct RemoteSignInPage: View {
     }
 }
 
-/// Scan the code on the computer, then wait for the confirmation there.
-private struct RemoteScanSheet: View {
+/// Signing in to a server: the official one opens in the browser at once; one of the user's own is
+/// asked first how its accounts sign in, with an email and password or in the browser.
+private struct RemoteSignInSheet: View {
+    let cloud: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
-    @State private var code: RemoteLoginCode?
-    @State private var failure: String?
-    @State private var cameraDenied = false
-    /// The system keeps the camera from the app: without a word the preview is only a black box.
-    @State private var cameraBusy = false
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 18) {
-                if let code {
-                    waiting(code)
-                } else if cameraDenied {
-                    ContentUnavailableView {
-                        Label("需要相机权限", systemImage: "camera")
-                    } description: {
-                        Text("扫描电脑上的登录二维码要用到相机。")
-                    } actions: {
-                        Button("打开系统设置") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                        }
-                    }
-                } else {
-                    RemoteCodeScanner(busy: $cameraBusy) { text in
-                        guard code == nil else { return }
-                        guard let scanned = RemoteLoginCode(scanned: text) else {
-                            failure = String(localized: "这不是 Agents Anywhere 的登录二维码。")
-                            return
-                        }
-                        Haptics.success()
-                        failure = nil
-                        code = scanned
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                    .overlay(alignment: .bottom) {
-                        if !cameraBusy {
-                            Text("对准电脑上的登录二维码").font(.footnote.weight(.medium)).foregroundStyle(.white)
-                                .padding(.horizontal, 14).padding(.vertical, 8)
-                                .background(.black.opacity(0.55), in: Capsule())
-                                .padding(.bottom, 16)
-                        }
-                    }
-                    .overlay {
-                        if cameraBusy {
-                            ContentUnavailableView {
-                                Label("相机暂时用不了", systemImage: "camera")
-                            } description: {
-                                Text("系统认为还有别的 App 在前台，没有把相机交给 Fish Pocket。退出分屏、关掉其他 App 再试；还是不行，重启设备通常就能恢复。")
-                            }
-                            // On the preview's black, in either appearance.
-                            .environment(\.colorScheme, .dark)
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                    Text("在电脑上打开 Agents Anywhere 的「设置 → 连接手机」，点「开始连接」。")
-                        .font(.footnote)
-                        .foregroundStyle(Palette.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 28)
-                }
-                if let failure {
-                    Text(failure).font(.footnote).foregroundStyle(Palette.removed).multilineTextAlignment(.center).padding(.horizontal, 28)
-                }
-            }
-            .padding(.vertical, 16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Palette.background)
-            .navigationTitle("扫码登录")
-            .navigationBarTitleDisplayMode(.inline)
-            .closeButton(dismiss)
-        }
-        .inkTint()
-        .task {
-            switch AVCaptureDevice.authorizationStatus(for: .video) {
-            case .denied, .restricted: cameraDenied = true
-            case .notDetermined: cameraDenied = !(await AVCaptureDevice.requestAccess(for: .video))
-            default: break
-            }
-        }
-        // The request and the wait belong to the scanned code: closing the sheet ends them.
-        .task(id: code) {
-            guard let code else { return }
-            do {
-                try await app.remote.requestLogin(code)
-                try await app.remote.awaitLogin(code)
-                Haptics.success()
-                dismiss()
-            } catch {
-                let problem = RemoteError(error)
-                guard problem.kind != .cancelled else { return }
-                Haptics.error()
-                failure = problem.message
-                self.code = nil
-            }
-        }
-    }
-
-    private func waiting(_ code: RemoteLoginCode) -> some View {
-        VStack(spacing: 14) {
-            Spacer()
-            ProgressView().controlSize(.large)
-            Text("请在电脑上确认登录").font(.title3.weight(.semibold))
-            Text(code.server.host ?? "").font(.footnote.monospaced()).foregroundStyle(Palette.secondary)
-            Text("电脑上会显示这台设备的登录请求，点确认后这里自动完成。")
-                .font(.subheadline)
-                .foregroundStyle(Palette.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
-            Spacer()
-            Button("重新扫描") { self.code = nil }.buttonStyle(.capsule(.outline, height: 44, fill: false))
-        }
-    }
-}
-
-/// The camera, reporting each QR code it reads, and whether the system is keeping it from the app.
-private struct RemoteCodeScanner: UIViewRepresentable {
-    @Binding var busy: Bool
-    let found: (String) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(busy: $busy, found: found) }
-
-    func makeUIView(context: Context) -> Preview {
-        let view = Preview()
-        view.backgroundColor = .black
-        let session = AVCaptureSession()
-        context.coordinator.session = session
-        context.coordinator.watchInterruptions(of: session)
-        guard let device = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else { return view }
-        session.addInput(input)
-        let output = AVCaptureMetadataOutput()
-        guard session.canAddOutput(output) else { return view }
-        session.addOutput(output)
-        output.setMetadataObjectsDelegate(context.coordinator, queue: .main)
-        output.metadataObjectTypes = [.qr]
-        view.previewLayer.session = session
-        view.previewLayer.videoGravity = .resizeAspectFill
-        DispatchQueue.global(qos: .userInitiated).async { session.startRunning() }
-        return view
-    }
-
-    func updateUIView(_ view: Preview, context: Context) { context.coordinator.found = found }
-
-    static func dismantleUIView(_ view: Preview, coordinator: Coordinator) {
-        coordinator.stopWatching()
-        let session = coordinator.session
-        DispatchQueue.global(qos: .userInitiated).async { session?.stopRunning() }
-    }
-
-    final class Preview: UIView {
-        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-        var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
-    }
-
-    final class Coordinator: NSObject, AVCaptureMetadataOutputObjectsDelegate {
-        var found: (String) -> Void
-        var session: AVCaptureSession?
-        private let busy: Binding<Bool>
-        private var observers: [NSObjectProtocol] = []
-        private var last = ""
-        private var lastAt = Date.distantPast
-
-        init(busy: Binding<Bool>, found: @escaping (String) -> Void) {
-            self.busy = busy
-            self.found = found
-        }
-
-        /// iOS gives no error when it refuses the camera, only an interruption: another app in front
-        /// beside this one (split view, or iOS wrongly taking the Camera app for open, seen on 27.3
-        /// until a restart) or one using the camera. The session goes on by itself once it ends.
-        func watchInterruptions(of session: AVCaptureSession) {
-            let center = NotificationCenter.default
-            let busy = busy
-            observers = [
-                center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: .main) { note in
-                    let reason = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int).flatMap(AVCaptureSession.InterruptionReason.init)
-                    // Leaving the app stops the camera too: nothing to explain, it is back on return.
-                    busy.wrappedValue = reason != .videoDeviceNotAvailableInBackground
-                },
-                center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: .main) { _ in
-                    busy.wrappedValue = false
-                },
-            ]
-        }
-
-        func stopWatching() {
-            observers.forEach(NotificationCenter.default.removeObserver)
-            observers = []
-        }
-
-        func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection) {
-            guard let text = (objects.first as? AVMetadataMachineReadableCodeObject)?.stringValue else { return }
-            // The same code is read many times a second: report it once every two seconds.
-            if text == last, Date().timeIntervalSince(lastAt) < 2 { return }
-            last = text
-            lastAt = Date()
-            found(text)
-        }
-    }
-}
-
-/// A server of the user's own takes an email and a password (the cloud's accounts sign in by QR code).
-private struct RemotePasswordSheet: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
-    @State private var server = RemoteStore.Links.cloud.absoluteString
+    @State private var address = ""
     @State private var email = ""
     @State private var password = ""
+    @State private var step = Step.address
     @State private var busy = false
     @State private var failure: String?
+    @State private var page: SFSafariViewController?
+    @FocusState private var field: Field?
 
-    private var canSubmit: Bool {
-        !busy && RemoteClient.serverURL(from: server) != nil && !email.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty
+    private enum Field { case address, email, password }
+    private enum Step: Hashable {
+        case address
+        case password(URL)
+        case browser(RemoteBrowserLogin)
     }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    TextField("服务器地址", text: $server)
-                        .keyboardType(.URL)
-                        .textContentType(.URL)
+            Group {
+                if case .browser(let login) = step { waiting(login) } else if cloud { opening } else { form }
+            }
+            .navigationTitle("登录 Agents Anywhere")
+            .navigationBarTitleDisplayMode(.inline)
+            .steadyBar()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                if !cloud, !inBrowser {
+                    ToolbarItem(placement: .confirmationAction) {
+                        if busy { ProgressView() } else { Button(step == .address ? "继续" : "登录", action: submit).disabled(!canSubmit) }
+                    }
+                }
+            }
+        }
+        .inkTint()
+        .remoteDetents()
+        .task { if cloud { await start(RemoteStore.Links.cloud) } else { field = .address } }
+        .task(id: step) { if case .browser(let login) = step { await wait(for: login) } }
+        .onDisappear { InAppSafari.close(page) }
+    }
+
+    private var inBrowser: Bool { if case .browser = step { true } else { false } }
+
+    private var canSubmit: Bool {
+        if step == .address { return RemoteClient.serverURL(from: address) != nil }
+        return !email.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty
+    }
+
+    private var form: some View {
+        List {
+            Section {
+                TextField("服务器地址", text: $address)
+                    .keyboardType(.URL)
+                    .textContentType(.URL)
+                    .focused($field, equals: .address)
+                    .disabled(step != .address || busy)
+                    .onSubmit { if canSubmit, !busy { submit() } }
+                if step != .address {
                     TextField("邮箱", text: $email)
                         .keyboardType(.emailAddress)
                         .textContentType(.username)
+                        .focused($field, equals: .email)
+                        .onSubmit { field = .password }
                     SecureField("密码", text: $password)
                         .textContentType(.password)
-                        .onSubmit { if canSubmit { submit() } }
-                } footer: {
-                    if let failure {
-                        Text(failure).foregroundStyle(Palette.removed)
-                    } else {
-                        Text("自己部署的服务器填它的地址。这种登录没有续期，过期后要重新登录；扫码登录可以保持更久。")
-                    }
+                        .focused($field, equals: .password)
+                        .onSubmit { if canSubmit, !busy { submit() } }
                 }
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .groupedRow()
-            }
-            .groupedList()
-            .navigationTitle("登录 Agents Anywhere")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else { Button("登录", action: submit).disabled(!canSubmit) }
-                }
-            }
-            .steadyBar()
-        }
-        .inkTint()
-        // Over the remote control sheet on iPad a half-height sheet hangs off its lower edge: a full one there.
-        .presentationDetents(UIDevice.current.userInterfaceIdiom == .pad ? [.large] : [.medium, .large])
-        .interactiveDismissDisabled(busy)
-    }
-
-    private func submit() {
-        guard let url = RemoteClient.serverURL(from: server) else { return }
-        busy = true
-        failure = nil
-        Task {
-            defer { busy = false }
-            do {
-                try await app.remote.signIn(server: url, email: email, password: password)
-                Haptics.success()
-                dismiss()
-            } catch {
-                Haptics.error()
-                failure = RemoteError(error).message
-            }
-        }
-    }
-}
-
-// MARK: The account's computers
-
-/// The signed-in account, its computers and the agents on each.
-private struct RemoteDevicesList: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.openURL) private var openURL
-    @State private var renaming: RemoteDevice?
-    @State private var name = ""
-    @State private var removing: RemoteDevice?
-    @State private var signingOut = false
-
-    private var remote: RemoteStore { app.remote }
-
-    var body: some View {
-        List {
-            Section {
-                HStack(spacing: 12) {
-                    Image(systemName: "person.crop.circle").font(.title2).foregroundStyle(Palette.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(remote.account?.name ?? "").font(.callout.weight(.medium)).foregroundStyle(Palette.ink)
-                        Text(remote.account?.server.host ?? "").font(.caption).foregroundStyle(Palette.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    if !remote.connected {
-                        Text(remote.loaded ? "未连接" : "连接中").font(.caption).foregroundStyle(Palette.waiting)
-                    }
-                }
-                if let problem = remote.problem, !remote.connected {
-                    Label(problem, systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(Palette.secondary)
-                }
-            }
-            .groupedRow()
-
-            Section {
-                if remote.devices.isEmpty {
-                    Text(remote.loaded ? "这个账号下还没有电脑。在电脑上安装 Agents Anywhere 并登录同一个账号，它会自动出现在这里。" : "正在读取…")
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.secondary)
-                }
-                ForEach(remote.devices) { device in deviceRow(device) }
-            } header: {
-                Text("电脑")
-            }
-            .groupedRow()
-
-            Section {
-                Button { app.remoteSessionRequest = RemoteSessionTarget() } label: {
-                    Label("在电脑上新建会话", systemImage: "square.and.pencil").foregroundStyle(Palette.ink)
-                }
-                .disabled(!remote.devices.contains(where: \.online))
-            }
-            .groupedRow()
-
-            Section {
-                link("下载 Agents Anywhere 桌面应用", "arrow.down.circle", RemoteStore.Links.download)
-                link("Agents Anywhere 的 iOS App", "arrow.up.forward.app", RemoteStore.Links.app)
-                link("开源仓库", "chevron.left.forwardslash.chevron.right", RemoteStore.Links.repository)
             } footer: {
-                Text("添加电脑和智能体、模型配置、终端、账号资料等在 Agents Anywhere 里完成。远程会话的内容经它的服务器转发。")
+                if let failure { Text(failure).foregroundStyle(Palette.removed) } else if step == .address {
+                    Text("填你自己部署的 Agents Anywhere 3 服务器的地址。")
+                }
             }
-            .groupedRow()
-
-            Section {
-                Button(role: .destructive) { signingOut = true } label: { Text("退出登录") }
-                    // On the button, not the list: on iPad the dialog is a popover that points at what it is attached to.
-                    .confirmationDialog("退出远程控制？", isPresented: $signingOut, titleVisibility: .visible) {
-                        Button("退出登录", role: .destructive) { remote.signOut() }
-                        Button("取消", role: .cancel) {}
-                    } message: {
-                        Text("电脑上的会话不再显示在这里，电脑上的一切保持原样。本机的会话不受影响。")
-                    }
-            }
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
             .groupedRow()
         }
         .groupedList()
-        .refreshable { await remote.refresh() }
-        .task(id: remote.devices.map(\.id)) {
-            for device in remote.devices where device.online { await remote.loadAgents(on: device.id) }
-        }
-        .alert("重命名电脑", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("名称", text: $name)
-            Button("取消", role: .cancel) { renaming = nil }
-            Button("重命名") {
-                guard let device = renaming else { return }
-                let next = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                renaming = nil
-                Task { if let failure = await remote.rename(device: device.id, to: next) { app.showToast(failure, tone: .warning) } }
+    }
+
+    private var opening: some View {
+        VStack(spacing: 14) {
+            if let failure {
+                Text("打不开登录页面").font(.headline)
+                Text(failure).font(.subheadline).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
+                Button("重试") { Task { await start(RemoteStore.Links.cloud) } }.buttonStyle(.capsule(.outline, height: 44, fill: false))
+            } else {
+                ProgressView().controlSize(.large)
             }
-            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Palette.background)
+    }
+
+    private func waiting(_ login: RemoteBrowserLogin) -> some View {
+        VStack(spacing: 14) {
+            Spacer(minLength: 0)
+            if let failure {
+                Text("没有登录成功").font(.title3.weight(.semibold))
+                Text(failure).font(.subheadline).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
+            } else {
+                ProgressView().controlSize(.large)
+                Text("请在网页里登录并允许").font(.title3.weight(.semibold))
+                Text(login.userCode).font(.title2.monospaced().weight(.semibold)).foregroundStyle(Palette.ink)
+                Text("网页上的代码和这里一样就点允许，这里会自动完成。").font(.subheadline).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
+            }
+            Spacer(minLength: 0)
+            Button(failure == nil ? "打开登录页面" : "重新开始") {
+                if failure == nil { visit(login.page) } else { Task { await start(login.server) } }
+            }
+            .buttonStyle(.capsule(.outline, height: 44, fill: false))
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Palette.background)
+    }
+
+    private func submit() {
+        guard !busy else { return }
+        switch step {
+        case .address:
+            guard let url = RemoteClient.serverURL(from: address) else { return }
+            Task { await start(url) }
+        case .password(let server):
+            failure = nil
+            busy = true
+            Task {
+                defer { busy = false }
+                do {
+                    try await app.remote.signIn(server: server, email: email, password: password)
+                    finish()
+                } catch { report(error) }
+            }
+        case .browser: return
         }
     }
 
-    private func deviceRow(_ device: RemoteDevice) -> some View {
-        let agents = remote.agents(on: device.id)
-        let count = remote.sessions.values.filter { $0.deviceId == device.id && !$0.archived }.count
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                Image(systemName: device.symbol).font(.title3).foregroundStyle(device.online ? Palette.ink : Palette.faint).frame(width: 28)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(device.name).font(.callout.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1)
-                    HStack(spacing: 6) {
-                        if device.online { StatusDot(state: .running) }
-                        Text(status(device, sessions: count)).font(.caption).foregroundStyle(Palette.secondary)
-                    }
-                }
-                Spacer(minLength: 8)
-                Menu {
-                    Button { app.remoteSessionRequest = RemoteSessionTarget(deviceId: device.id) } label: { Label("新建会话", systemImage: "square.and.pencil") }
-                        .disabled(!device.online)
-                    Button { name = device.name; renaming = device } label: { Label("重命名", systemImage: "pencil") }
-                    Button(role: .destructive) { removing = device } label: { Label("移除电脑", systemImage: "trash") }
-                } label: {
-                    Image(systemName: "ellipsis").foregroundStyle(Palette.secondary).hitTarget()
-                }
-                .confirmationDialog(Text("移除「\(device.name)」？"), isPresented: Binding(get: { removing?.id == device.id }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
-                    Button("移除电脑", role: .destructive) {
-                        Task { if let failure = await remote.remove(device: device.id) { app.showToast(failure, tone: .warning) } }
-                    }
-                    Button("取消", role: .cancel) {}
-                } message: {
-                    Text("这台电脑会从账号里移除，它的会话不再显示。电脑上的文件和智能体自己的记录不受影响；要再用得在电脑上重新登录。")
-                }
+    /// Asks the server how its accounts sign in, and goes there.
+    private func start(_ address: URL) async {
+        failure = nil
+        busy = true
+        defer { busy = false }
+        do {
+            let config = try await RemoteClient.resolve(address)
+            guard config.browser else {
+                step = .password(config.server)
+                field = .email
+                return
             }
-            if !agents.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(agents) { agent in
-                        HStack(spacing: 8) {
-                            Text(agent.name).font(.footnote).foregroundStyle(Palette.ink)
-                            Text(agent.statusText).font(.caption).foregroundStyle(agent.status == "error" ? Palette.removed : Palette.secondary)
-                            if let reason = agent.reason, !reason.isEmpty, !agent.ready {
-                                Text(reason).font(.caption).foregroundStyle(Palette.faint).lineLimit(1)
-                            }
-                        }
-                    }
-                }
-                .padding(.leading, 40)
-            } else if device.online {
-                Text("还没有智能体。在电脑上的 Agents Anywhere 里添加。").font(.caption).foregroundStyle(Palette.faint).padding(.leading, 40)
-            }
-        }
-        .padding(.vertical, 4)
+            let login = try await RemoteClient(server: config.server).startBrowserLogin(name: RemoteIdentity.label)
+            field = nil
+            step = .browser(login)
+            visit(login.page)
+        } catch { report(error) }
     }
 
-    private func status(_ device: RemoteDevice, sessions: Int) -> String {
-        let state = device.online ? String(localized: "在线") : device.lastSeen.map { String(localized: "离线 · 上次在线 \(TimelineFormat.clock($0))") } ?? String(localized: "离线")
-        return sessions > 0 ? String(localized: "\(state) · \(sessions) 个会话") : state
+    private func visit(_ address: URL) {
+        RemoteExit.login.count(from: way)
+        page = InAppSafari.open(address)
     }
 
-    private func link(_ title: LocalizedStringKey, _ icon: String, _ url: URL) -> some View {
-        Button { openURL(url) } label: {
-            HStack {
-                Label(title, systemImage: icon).foregroundStyle(Palette.ink)
-                Spacer()
-                Image(systemName: "arrow.up.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.faint)
-            }
+    private var way: String { cloud ? "cloud" : "server" }
+
+    private func wait(for login: RemoteBrowserLogin) async {
+        do {
+            try await app.remote.signIn(login)
+            guard !Task.isCancelled else { return }
+            InAppSafari.close(page)
+            finish()
+        } catch {
+            guard !Task.isCancelled else { return }
+            InAppSafari.close(page)
+            report(error)
         }
+    }
+
+    private func finish() {
+        RemoteStats.record("signin", ["way": .string(way)])
+        Haptics.success()
+        dismiss()
+    }
+
+    private func report(_ error: Error) {
+        let problem = RemoteError(error)
+        guard problem.kind != .cancelled else { return }
+        RemoteStats.ended("signin", error, ["way": .string(way)])
+        Haptics.error()
+        failure = problem.message
     }
 }

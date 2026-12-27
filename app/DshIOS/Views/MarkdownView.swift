@@ -16,12 +16,14 @@ struct MarkdownView: View {
     @Environment(\.fileMentions) private var fileMentions
     /// A remote session: code spans naming a file on the computer open it, as in its own clients.
     @Environment(\.fileLinkScope) private var linkScope
-    /// Formulas are drawn at the text's size, so they are redrawn when it changes.
+    /// Formulas are drawn at the text's size, so they are redrawn when it changes; the spaces go by it too.
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// A formula with colours of its own is drawn for each.
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.inlineSelection) private var selection
     @Environment(\.selectionGroup) private var group
+
+    private var type: ReadingType { .at(dynamicTypeSize) }
 
     var body: some View {
         // Text being written is not picked from: it changes under the finger.
@@ -44,7 +46,7 @@ struct MarkdownView: View {
             }
         }
         .font(.body)
-        .lineSpacing(4)
+        .lineSpacing(type.lineSpacing)
         .foregroundStyle(Palette.ink)
         .modifier(TextSelecting(enabled: selectable))
         .doubleTapToPick(pickable ? selection : nil, group: group, block: pickId)
@@ -56,9 +58,11 @@ struct MarkdownView: View {
     private func blocks<Inline: View, Part: ViewModifier>(_ list: [MarkdownBlock], starts: [Int]?,
                                                          _ inline: @escaping (String, UIFont.TextStyle, Bool, Bool, Int) -> Inline,
                                                          part: @escaping (Int) -> Part) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let type = self.type
+        return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(list.enumerated()), id: \.offset) { index, block in
                 view(for: block, at: starts?[index] ?? 0, inline, part)
+                    .padding(.top, index > 0 ? type.gap(list[index - 1], block) : 0)
             }
         }
     }
@@ -71,9 +75,10 @@ struct MarkdownView: View {
                                                        _ part: @escaping (Int) -> Part) -> some View {
         switch block {
         case .heading(let level, let text):
-            flowing(text, level == 1 ? .title2 : level == 2 ? .title3 : .headline, level <= 2, false, first, inline)
+            let style = Self.headingStyle(level)
+            flowing(text, style, level <= 2, false, first, inline)
                 .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
-                .padding(.top, 4)
+                .lineSpacing(type.lineSpacing(style))
         case .paragraph(let text):
             if let linked = MiniAppCard.linkedApp(text) {
                 MiniAppCard(id: linked.id, title: linked.title).modifier(part(first))
@@ -81,19 +86,21 @@ struct MarkdownView: View {
                 flowing(text, .body, false, false, first, inline)
             }
         case .list(let items):
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: type.itemSpacing) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: type.markSpacing) {
                         Text(item.mark)
-                            .foregroundStyle(Palette.secondary)
+                            // A bullet is all that says where an item begins: dark enough to run the eye down.
+                            .fontWeight(item.isBullet ? .bold : nil)
+                            .foregroundStyle(item.isBullet ? Palette.ink : Palette.secondary)
                             .monospacedDigit()
                         flowing(item.text, .body, false, false, first + index, inline)
                     }
-                    .padding(.leading, CGFloat(item.indent) * 14)
+                    .padding(.leading, CGFloat(item.indent) * type.listIndent)
                 }
             }
         case .quote(let text):
-            HStack(spacing: 8) {
+            HStack(spacing: type.quoteIndent) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Palette.stroke).frame(width: 3)
                 flowing(text, .body, false, true, first, inline).foregroundStyle(Palette.secondary)
             }
@@ -108,7 +115,7 @@ struct MarkdownView: View {
             .modifier(part(first))
         case .table(let rows):
             SidewaysScroll {
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                Grid(alignment: .leading, horizontalSpacing: type.columnSpacing, verticalSpacing: type.tableRowSpacing) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
@@ -118,7 +125,8 @@ struct MarkdownView: View {
                         if index == 0 { Divider() }
                     }
                 }
-                .padding(10)
+                .lineSpacing(type.lineSpacing(.callout))
+                .padding(type.tableInset)
                 .background(Palette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .modifier(part(first))
@@ -130,6 +138,8 @@ struct MarkdownView: View {
             ReplyImage(alt: alt, destination: destination).modifier(part(first))
         }
     }
+
+    static func headingStyle(_ level: Int) -> UIFont.TextStyle { level == 1 ? .title2 : level == 2 ? .title3 : .headline }
 
     /// Where each block's parts start among a block picked from (`pickParts`): a list has one for
     /// each item, a rule none, and every other block one.
@@ -153,13 +163,13 @@ struct MarkdownView: View {
         let dark = colorScheme == .dark
         func run(_ text: String, _ style: UIFont.TextStyle, bold: Bool = false, secondary: Bool = false) -> PickedRuns.Part {
             .text(RenderedText.inline(attributed(text), .init(font: RenderedText.font(style, bold: bold),
-                                                              color: UIColor(secondary ? Palette.secondary : Palette.ink), lineSpacing: 4, dark: dark)))
+                                                              color: UIColor(secondary ? Palette.secondary : Palette.ink), lineSpacing: type.lineSpacing(style), dark: dark)))
         }
         var parts: [PickedRuns.Part] = []
         for block in list {
             switch block {
             case .heading(let level, let text):
-                parts.append(run(text, level == 1 ? .title2 : level == 2 ? .title3 : .headline, bold: level <= 2))
+                parts.append(run(text, Self.headingStyle(level), bold: level <= 2))
             case .paragraph(let text):
                 parts.append(MiniAppCard.linkedApp(text).map { .object($0.title) } ?? run(text, .body))
             case .list(let items):
@@ -204,8 +214,10 @@ struct MarkdownView: View {
         // Links are blue, as in every chat app; the app's own tint is the text's ink.
         // Where it may be picked from in place, set in lines as it will be when picked (written out
         // too: the lines don't move when the reply is done).
-        MathText.text(attributed(text), size: UIFont.preferredFont(forTextStyle: style).pointSize, dark: colorScheme == .dark, linkMarks: true)
-            .setAsPicked(pickId != nil && selection != nil)
+        // Inline code too, wherever it is: plain `Text` fills the line spacing under it with its background.
+        let words = attributed(text)
+        return MathText.text(words, size: UIFont.preferredFont(forTextStyle: style).pointSize, dark: colorScheme == .dark, linkMarks: true)
+            .setAsPicked(!type.isTall(text, style) && ((pickId != nil && selection != nil) || words.runs.contains { $0.backgroundColor != nil }))
             .tint(Palette.link)
     }
 
@@ -329,7 +341,9 @@ enum MarkdownCache {
         }
         // Inline code: a shade behind it, as in the design's `spawn` chip.
         for run in string.runs where run.inlinePresentationIntent?.contains(.code) == true {
-            string[run.range].backgroundColor = Palette.bubble
+            // Before iOS 18 `Text` can't be kept from filling the line spacing under it too (`setAsPicked`):
+            // a slab, where the font alone tells code apart.
+            if #available(iOS 18, *) { string[run.range].backgroundColor = Palette.bubble }
             string[run.range].font = .system(.callout, design: .monospaced)
         }
         BareLinks.link(&string)
@@ -514,6 +528,7 @@ struct CodeBlockView: View {
     @State private var expanded = false
     /// In a picture the code is whole and wraps, with nothing to tap.
     @Environment(\.drawnAsPicture) private var picture
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var cap: Int { picture ? .max : 24 }
 
     var body: some View {
@@ -541,7 +556,7 @@ struct CodeBlockView: View {
             Text(expanded || lines.count <= cap ? code : lines.prefix(cap).joined(separator: "\n"))
                 // A size down in a picture.
                 .font(.system(picture ? .footnote : .subheadline, design: .monospaced))
-                .lineSpacing(2)
+                .lineSpacing(ReadingType.at(dynamicTypeSize).codeSpacing(picture ? .footnote : .subheadline))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14)

@@ -17,6 +17,9 @@ enum PromptRequest {
         case call
         /// Sent by the app for the user: 继续, regenerating, a resend, a Mini App, a shortcut.
         case app
+        /// Sent from the user's computer. The app never makes these ids; the engine's part for it does
+        /// (scripts/phone-host/src/ids.ts), and both sides know the form.
+        case remote
     }
 
     /// Where an attachment came from.
