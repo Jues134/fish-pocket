@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 
 /// The left drawer (the iPad sidebar) is for finding a session. One list: the feature rows
@@ -41,6 +42,9 @@ struct DrawerView: View {
     /// Tells the root view where session rows are: a swipe there is the row's.
     let rowFrames: DrawerRowFrames
     let select: (String) -> Void
+    /// 新会话, where the person started the last one: this phone or a computer.
+    let newSession: () -> Void
+    /// A new conversation in that workspace of this phone.
     let newConversation: (Workspace) -> Void
     let openSchedules: () -> Void
     let openCordis: () -> Void
@@ -56,6 +60,9 @@ struct DrawerView: View {
     /// that moved last stand above 会话 (`botRows`), and the three Mini Apps the person made last with
     /// a row to all of them (`miniAppRows`).
     var style = Style.sidebar
+    /// Whether the drawer is out; nil where this is not the drawer.
+    var wake: DrawerWake?
+    @State private var kept = KeptLines()
 
     @AppStorage("dsh.drawer.groupBy") private var groupBy = GroupBy.workspace
     /// Groups the user opened or closed, as JSON `{workspaceId: Bool}`.
@@ -180,6 +187,9 @@ struct DrawerView: View {
         .autocorrectionDisabled()
         // ⌘F and the like.
         .onChange(of: searchRequest) { searchActive = true }
+        #if DEBUG
+        .task { await ListPerf.run { "\(groups.count) groups, \(remote.listed().count) sessions on computers, by \(grouping)" } }
+        #endif
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { viewMenu(compact: true) }
             ToolbarItem(placement: .topBarTrailing) {
@@ -336,31 +346,14 @@ struct DrawerView: View {
         newConversationControl { newConversationLabel }
     }
 
-    /// With computers connected it first asks where: this phone, or one of them.
-    @ViewBuilder
+    /// Straight to the page a conversation starts on, where the device is chosen (`NewSessionDeviceChip`).
     private func newConversationControl(@ViewBuilder label: () -> some View) -> some View {
-        if remote.signedIn, !remote.devices.isEmpty {
-            Menu {
-                Button { startLocalConversation() } label: { Label("在本机", systemImage: "iphone") }
-                    .disabled(app.workspaces.isEmpty || app.startingSession)
-                Section("在电脑上") {
-                    ForEach(remote.devices) { device in
-                        Button { app.remoteSessionRequest = RemoteSessionTarget(deviceId: device.id) } label: {
-                            Label(device.online ? device.name : String(localized: "\(device.name)（离线）"), systemImage: device.symbol)
-                        }
-                        .disabled(!device.online)
-                    }
-                }
-            } label: {
-                label()
-            }
-            .accessibilityLabel("新会话，选择在本机还是电脑上")
-        } else {
-            Button(action: startLocalConversation) { label() }
-                .buttonStyle(.plain)
-                .disabled(app.workspaces.isEmpty || app.startingSession)
-                .opacity(app.workspaces.isEmpty ? 0.4 : 1)
-        }
+        // A computer needs nothing of this phone's engine.
+        let waits = app.workspaces.isEmpty && RemoteStarts.shared.next == nil
+        return Button(action: newSession) { label() }
+            .buttonStyle(.plain)
+            .disabled(waits || app.startingSession)
+            .opacity(waits ? 0.4 : 1)
     }
 
     private var newConversationLabel: some View {
@@ -376,10 +369,6 @@ struct DrawerView: View {
         .background(Palette.ink, in: Capsule())
         .contentShape(Capsule())
         .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
-    }
-
-    private func startLocalConversation() {
-        if let target = workspace ?? app.workspaces.first { newConversation(target) }
     }
 
     /// Over the tab bar: the five Bots or groups whose chats moved last, with no Bot row over them
@@ -569,11 +558,11 @@ struct DrawerView: View {
     /// What the list under it is, and how it is grouped: the view menu sits with the sessions it arranges.
     private var sessionsHeader: some View {
         HStack(spacing: 8) {
-            Text("会话").font(.footnote).foregroundStyle(Palette.secondary).accessibilityAddTraits(.isHeader)
+            Text("会话").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             viewMenu()
         }
-        .padding(.leading, 14)
+        .padding(.leading, SessionMark.edge)
         .padding(.trailing, 4)
         .padding(.top, 6)
         .plainRow()
@@ -584,12 +573,12 @@ struct DrawerView: View {
         Menu {
             Picker("分组方式", selection: Binding(get: { grouping }, set: { groupBy = $0 })) {
                 Label("按时间", systemImage: "clock").tag(GroupBy.time)
-                Label(app.remote.signedIn ? "按项目" : "按工作区", systemImage: "folder").tag(GroupBy.workspace)
-                if app.remote.signedIn { Label("按设备", systemImage: "laptopcomputer.and.iphone").tag(GroupBy.device) }
+                Label(hasComputers ? "按项目" : "按工作区", systemImage: "folder").tag(GroupBy.workspace)
+                if hasComputers { Label("按设备", systemImage: "laptopcomputer.and.iphone").tag(GroupBy.device) }
             }
             .pickerStyle(.inline)
             Button { showNewWorkspace = true } label: { Label("添加工作区", systemImage: "folder.badge.plus") }
-            if app.remote.signedIn {
+            if hasComputers {
                 Button { app.remoteSessionRequest = RemoteSessionTarget() } label: { Label("在电脑上新建会话", systemImage: "laptopcomputer") }
             }
         } label: {
@@ -615,7 +604,7 @@ struct DrawerView: View {
     private var groupingTitle: String {
         switch grouping {
         case .time: String(localized: "按时间")
-        case .workspace: app.remote.signedIn ? String(localized: "按项目") : String(localized: "按工作区")
+        case .workspace: hasComputers ? String(localized: "按项目") : String(localized: "按工作区")
         case .device: String(localized: "按设备")
         }
     }
@@ -687,25 +676,88 @@ struct DrawerView: View {
 
     // MARK: Groups
 
-    /// A row of the list: a session of this phone's engine, or one on a computer.
-    private enum Entry: Identifiable {
-        case local(SessionSummary)
-        case remote(RemoteSession)
+    /// Sessions in list order, of this phone's engine or on the computers. A line of the list keeps
+    /// where it is in them, not a copy of the session: there can be thousands.
+    private enum Rows {
+        case local([SessionSummary])
+        case remote([RemoteSession])
 
-        /// What the shell selects it by.
-        var id: String {
+        var count: Int {
             switch self {
-            case .local(let session): session.id
-            case .remote(let session): RemoteStore.selection(session.id)
+            case .local(let sessions): sessions.count
+            case .remote(let sessions): sessions.count
             }
         }
 
-        var date: Date {
+        var isEmpty: Bool { count == 0 }
+
+        /// What the shell selects the session by.
+        func id(at index: Int) -> String {
             switch self {
-            case .local(let session): session.updatedAt
-            case .remote(let session): session.sortAt
+            case .local(let sessions): sessions[index].id
+            case .remote(let sessions): RemoteStore.selection(sessions[index].id)
             }
         }
+
+        func contains(_ id: String) -> Bool {
+            switch self {
+            case .local(let sessions): sessions.contains { $0.id == id }
+            case .remote(let sessions): RemoteStore.sessionId(of: id).map { own in sessions.contains { $0.id == own } } ?? false
+            }
+        }
+    }
+
+    /// One line of the list. The list is one flat run of these, and each is drawn as exactly one
+    /// view (`drawn`): the system then goes by their ids alone and builds only what is on screen.
+    /// Lines nested by group, or drawn as now one view and now several, all have to be built at
+    /// every change just to be counted: 300 workspaces took a quarter of a second each time.
+    private struct Line: Identifiable {
+        enum Kind {
+            case header(SessionGroup, open: Bool)
+            case session(Rows, Int, Look)
+            case more(SessionGroup, shown: Int)
+            case period(Period)
+            /// A group open with nothing in it.
+            case nothing
+        }
+
+        /// What a session's line says beside its title: nothing its group already says.
+        enum Look {
+            /// In a workspace's or a project's group.
+            case titled
+            /// In a machine's group: its place too.
+            case placed
+            /// In no group: its place, and whose machine once there are several.
+            case flat
+            /// The same where the machine goes without saying.
+            case placedFlat
+        }
+
+        let id: String
+        let kind: Kind
+    }
+
+    /// The drawer's list as it was when last out. Away, a long one is left as it was: it is off the
+    /// screen, and comparing thousands of lines at each change costs as much there as on the page.
+    private final class KeptLines {
+        var lines: [Line] = []
+        var grouping: GroupBy?
+    }
+
+    private static let keptFrom = 200
+
+    private func current(_ make: () -> [Line]) -> [Line] {
+        guard let wake else { return make() }
+        if !wake.out, kept.lines.count > Self.keptFrom, kept.grouping == grouping { return kept.lines }
+        kept.lines = make()
+        kept.grouping = grouping
+        return kept.lines
+    }
+
+    private struct LineView: View {
+        let list: DrawerView
+        let line: Line
+        var body: some View { list.drawn(line) }
     }
 
     private struct SessionGroup: Identifiable {
@@ -718,13 +770,22 @@ struct DrawerView: View {
         var isPhone = false
         let title: String
         var symbol = "folder"
-        let rows: [Entry]
+        let rows: Rows
+        /// Its rows say where each session is: a group by machine does not.
+        var look = Line.Look.titled
     }
 
     private var remote: RemoteStore { app.remote }
 
-    /// The stored choice, as far as it applies: 按设备 only means something while signed in.
-    private var grouping: GroupBy { groupBy == .device && !remote.signedIn ? .workspace : groupBy }
+    /// There is a computer to arrange the list by; an account with none on it yet is none.
+    private var hasComputers: Bool { !remote.devices.isEmpty }
+
+    /// Some session of the list is on a computer: only then does each say whose it is. Those of this
+    /// phone alone are all its own agent's, which goes without saying.
+    private var marks: Bool { !remote.active.isEmpty }
+
+    /// The stored choice, as far as it applies: 按设备 only means something with computers.
+    private var grouping: GroupBy { groupBy == .device && !hasComputers ? .workspace : groupBy }
 
     private var groups: [SessionGroup] { grouping == .device ? deviceGroups : placeGroups }
 
@@ -737,25 +798,25 @@ struct DrawerView: View {
         // a workspace the user also works in. Left with none, it is no group of its own.
         let team = app.botTeam.teamWorkspaceId
         var result = app.workspaces.compactMap { workspace -> SessionGroup? in
-            let rows = app.sessions(in: workspace).map(Entry.local)
+            let rows = app.sessions(in: workspace)
             if workspace.id == team, rows.isEmpty { return nil }
-            return SessionGroup(id: workspace.id, workspace: workspace, title: workspace.displayTitle, rows: rows)
+            return SessionGroup(id: workspace.id, workspace: workspace, title: workspace.displayTitle, rows: .local(rows))
         }
         let loose = app.sessions(in: nil)
-        if !loose.isEmpty { result.append(SessionGroup(id: Self.ungrouped, title: String(localized: "未分组"), rows: loose.map(Entry.local))) }
+        if !loose.isEmpty { result.append(SessionGroup(id: Self.ungrouped, title: String(localized: "未分组"), rows: .local(loose))) }
         guard remote.signedIn else { return result }
-        let known = Set(remote.projects.map(\.id))
-        let byProject = Dictionary(grouping: remote.listed()) { session in session.projectId.flatMap { known.contains($0) ? $0 : nil } ?? "" }
+        // Grouped once a change, not at every redraw: thousands of sessions on a few computers.
+        let byProject = remote.byProject
         let projects = remote.projects.filter { byProject[$0.id] != nil }
             .sorted { (byProject[$0.id]?.first?.sortAt ?? .distantPast) > (byProject[$1.id]?.first?.sortAt ?? .distantPast) }
         for project in projects {
-            result.append(SessionGroup(id: "remote-project:\(project.id)", device: remote.device(project.deviceId), project: project,
-                                       title: project.name, rows: (byProject[project.id] ?? []).map(Entry.remote)))
+            result.append(SessionGroup(id: Self.groupId(project: project.id), device: remote.device(project.deviceId), project: project,
+                                       title: project.name, rows: .remote(byProject[project.id] ?? [])))
         }
         for device in remote.devices {
             let rows = (byProject[""] ?? []).filter { $0.deviceId == device.id }
             if !rows.isEmpty {
-                result.append(SessionGroup(id: "remote-loose:\(device.id)", device: device, title: String(localized: "未分组"), rows: rows.map(Entry.remote)))
+                result.append(SessionGroup(id: Self.groupId(looseOn: device.id), device: device, title: String(localized: "未分组"), rows: .remote(rows)))
             }
         }
         return result
@@ -764,119 +825,158 @@ struct DrawerView: View {
     /// This phone (named for what it is: iPhone, iPhone Duo, iPad), then each computer of the account.
     private var deviceGroups: [SessionGroup] {
         let listed = remote.listed()
-        return [SessionGroup(id: "device:", isPhone: true, title: ThisDevice.name, symbol: ThisDevice.symbol, rows: timeRows.map(Entry.local))]
+        return [SessionGroup(id: Self.groupId(device: ""), isPhone: true, title: ThisDevice.name, symbol: ThisDevice.symbol, rows: .local(timeRows), look: .placed)]
             + remote.devices.map { device in
-                SessionGroup(id: "device:\(device.id)", device: device, title: device.name, symbol: device.symbol,
-                             rows: listed.filter { $0.deviceId == device.id }.map(Entry.remote))
+                SessionGroup(id: Self.groupId(device: device.id), device: device, title: device.name, symbol: device.symbol,
+                             rows: .remote(listed.filter { $0.deviceId == device.id }), look: .placed)
             }
     }
+
+    private static func groupId(project: String) -> String { "remote-project:" + project }
+    private static func groupId(looseOn device: String) -> String { "remote-loose:" + device }
+    /// This phone's is the empty one.
+    private static func groupId(device: String) -> String { "device:" + device }
 
     @ViewBuilder
     private var groupList: some View {
-        let groups = groups
+        let lines = current { groupLines }
+        if lines.isEmpty { emptyRow("暂无会话") }
+        ForEach(lines) { LineView(list: self, line: $0) }
+    }
+
+    private var groupLines: [Line] {
         let expansion = expansion
-        if groups.isEmpty { emptyRow("暂无会话") }
-        ForEach(groups) { group in
+        var lines: [Line] = []
+        for group in groups {
             let open = expansion[group.id] ?? true
-            groupHeader(group, open: open)
-            if open {
-                let shown = shownCount(group)
-                ForEach(group.rows.prefix(shown)) { entry in entryRow(entry, in: group) }
-                if group.rows.isEmpty {
-                    Text("暂无会话")
-                        .font(.footnote)
-                        .foregroundStyle(Palette.faint)
-                        .padding(.leading, 46)
-                        .plainRow()
-                } else if group.rows.count > Self.baseRows {
-                    moreRow(group, shown: shown)
-                }
+            lines.append(Line(id: "header:" + group.id, kind: .header(group, open: open)))
+            guard open else { continue }
+            if group.rows.isEmpty {
+                lines.append(Line(id: "nothing:" + group.id, kind: .nothing))
+                continue
             }
+            let shown = shownCount(group)
+            for index in 0..<shown { lines.append(Line(id: group.rows.id(at: index), kind: .session(group.rows, index, group.look))) }
+            if group.rows.count > Self.baseRows { lines.append(Line(id: "more:" + group.id, kind: .more(group, shown: shown))) }
+        }
+        return lines
+    }
+
+    /// A line as the list draws it: always one view, whatever is in it (see `Line`).
+    private func drawn(_ line: Line) -> some View {
+        var id: String?
+        if case .session = line.kind { id = line.id }
+        return HStack(spacing: 0) { content(of: line) }
+            .listed(id: id, current: id != nil && id == marked, frames: rowFrames,
+                    swipe: { swipeActions(line) }, menu: { menu(of: line) })
+    }
+
+    @ViewBuilder
+    private func content(of line: Line) -> some View {
+        switch line.kind {
+        case .header(let group, let open): groupHeader(group, open: open)
+        case .session(.local(let sessions), let index, let look):
+            let session = sessions[index]
+            rowContent(session, subtitle: look == .titled ? nil : placeLine(of: session), phoneTag: look == .flat && marks)
+        case .session(.remote(let sessions), let index, let look):
+            let session = sessions[index]
+            remoteContent(session, machine: look == .flat, detail: look == .titled ? nil : remote.place(of: session))
+        case .more(let group, let shown): moreRow(group, shown: shown)
+        case .period(let period):
+            Text(period.title)
+                .foregroundStyle(Palette.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .groupLine()
+                .accessibilityAddTraits(.isHeader)
+        case .nothing:
+            Text("暂无会话")
+                .font(.footnote)
+                .foregroundStyle(Palette.faint)
+                .padding(.leading, titleEdge)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    /// A row inside a group. What the group already says is left out of the row: under a
-    /// project nothing more, under a computer the project. Which agent runs a session is not
-    /// said in the list (for most accounts it is the same one on every row): its page says it.
     @ViewBuilder
-    private func entryRow(_ entry: Entry, in group: SessionGroup) -> some View {
-        switch entry {
-        case .local(let session):
-            row(session, indent: true, subtitle: group.isPhone ? placeLine(of: session) : nil)
-        case .remote(let session):
-            remoteRow(session, indent: true, detail: group.project != nil || group.id.hasPrefix("remote-loose:")
-                ? nil : remote.place(of: session))
+    private func swipeActions(_ line: Line) -> some View {
+        switch line.kind {
+        case .session(.local(let sessions), let index, _): swipeActions(sessions[index])
+        case .session(.remote(let sessions), let index, _): swipeActions(sessions[index])
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func menu(of line: Line) -> some View {
+        switch line.kind {
+        case .header(let group, _): menu(of: group)
+        case .session(.local(let sessions), let index, _): menu(for: sessions[index])
+        case .session(.remote(let sessions), let index, _): menu(for: sessions[index])
+        default: EmptyView()
         }
     }
 
     /// A tap folds the group; holding it starts a session there or manages the workspace.
     private func groupHeader(_ group: SessionGroup, open: Bool) -> some View {
-        let holdsCurrent = marked.map { id in group.rows.contains { $0.id == id } } ?? false
+        let holdsCurrent = marked.map(group.rows.contains) ?? false
         let offline = group.device?.online == false
         return Button {
             Haptics.select()
             withAnimation(.snappy(duration: 0.2)) { setExpanded(group, !open) }
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: group.symbol == "folder" ? (open ? "folder" : "folder.fill") : group.symbol)
-                    .font(.system(size: 15))
-                    .foregroundStyle(holdsCurrent ? Palette.ink : Palette.secondary)
-                    .frame(width: 22)
-                Text(group.title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(offline ? Palette.secondary : Palette.ink)
-                    .lineLimit(1)
+            HStack(spacing: 5) {
+                // A project goes by its name alone; a machine also by what it is.
+                if group.symbol != "folder" { Image(systemName: group.symbol).font(.caption.weight(.semibold)) }
+                Text(group.title).lineLimit(1)
                 Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
+                    .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(Palette.faint)
                     .rotationEffect(.degrees(open ? 90 : 0))
-                Spacer(minLength: 4)
+                Spacer(minLength: 8)
                 // A project says which computer it is on; a computer says when it is away.
                 if let device = group.device {
-                    Group {
-                        if grouping == .device {
-                            if offline { Text("离线").font(.caption).foregroundStyle(Palette.faint) }
-                        } else {
-                            MachineTag(name: device.name, symbol: device.symbol, dimmed: offline)
-                        }
+                    if grouping == .device {
+                        if offline { Text("离线").font(.caption).foregroundStyle(Palette.faint) }
+                    } else {
+                        MachineTag(name: device.name, symbol: device.symbol, dimmed: offline)
                     }
-                    .padding(.trailing, 12)
                 }
             }
-            .padding(.leading, 12)
-            .padding(.trailing, 2)
-            .frame(minHeight: 44)
+            // Folded over the conversation that is open: the name stands for it.
+            .foregroundStyle(holdsCurrent && !open ? Palette.ink : offline ? Palette.faint : Palette.secondary)
+            .groupLine()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(group.device.map { grouping == .device ? group.title : "\(group.title)，\($0.name)" } ?? group.title))
         .accessibilityValue(open ? Text("已展开") : Text("已收起"))
-        .plainRow()
-        .contextMenu {
-            if let workspace = group.workspace {
-                // New conversations stay out of the Bot team's workspace (see `MainView.workspace`).
-                let team = workspace.id == app.botTeam.teamWorkspaceId
-                if !team {
-                    Button { setExpanded(group, true); newConversation(workspace) } label: { Label("新会话", systemImage: "square.and.pencil") }
-                }
-                Button { app.renameRequest = RenameRequest(target: .workspace(workspace.id), initial: workspace.displayTitle) } label: { Label("重命名", systemImage: "pencil") }
-                Button { copyToPasteboard(workspace.path); app.showToast(String(localized: "已复制"), tone: .success) } label: { Label("复制路径", systemImage: "doc.on.doc") }
-                // The Bots work in it: the team's own settings move them elsewhere first.
-                if !team {
-                    Button(role: .destructive) { removingWorkspace = workspace } label: { Label("删除工作区", systemImage: "trash") }
-                }
-            } else if let device = group.device {
-                Button { app.remoteSessionRequest = RemoteSessionTarget(deviceId: device.id, projectId: group.project?.id) } label: {
-                    Label("新会话", systemImage: "square.and.pencil")
-                }
-                .disabled(!device.online)
-                if let project = group.project {
-                    Button { copyToPasteboard(project.path); app.showToast(String(localized: "已复制"), tone: .success) } label: { Label("复制路径", systemImage: "doc.on.doc") }
-                }
-                Button { app.remoteRequest = UUID() } label: { Label("管理电脑", systemImage: "laptopcomputer.and.iphone") }
-            } else if group.isPhone, let target = workspace ?? app.workspaces.first {
-                Button { newConversation(target) } label: { Label("新会话", systemImage: "square.and.pencil") }
+    }
+
+    @ViewBuilder
+    private func menu(of group: SessionGroup) -> some View {
+        if let workspace = group.workspace {
+            // New conversations stay out of the Bot team's workspace (see `MainView.workspace`).
+            let team = workspace.id == app.botTeam.teamWorkspaceId
+            if !team {
+                Button { setExpanded(group, true); newConversation(workspace) } label: { Label("新会话", systemImage: "square.and.pencil") }
             }
+            Button { app.renameRequest = RenameRequest(target: .workspace(workspace.id), initial: workspace.displayTitle) } label: { Label("重命名", systemImage: "pencil") }
+            Button { copyToPasteboard(workspace.path); app.showToast(String(localized: "已复制"), tone: .success) } label: { Label("复制路径", systemImage: "doc.on.doc") }
+            // The Bots work in it: the team's own settings move them elsewhere first.
+            if !team {
+                Button(role: .destructive) { removingWorkspace = workspace } label: { Label("删除工作区", systemImage: "trash") }
+            }
+        } else if let device = group.device {
+            Button { app.remoteSessionRequest = RemoteSessionTarget(deviceId: device.id, projectId: group.project?.id) } label: {
+                Label("新会话", systemImage: "square.and.pencil")
+            }
+            .disabled(!device.online)
+            if let project = group.project {
+                Button { copyToPasteboard(project.path); app.showToast(String(localized: "已复制"), tone: .success) } label: { Label("复制路径", systemImage: "doc.on.doc") }
+            }
+            Button { app.remoteRequest = UUID() } label: { Label("管理电脑", systemImage: "laptopcomputer.and.iphone") }
+        } else if group.isPhone, let target = workspace ?? app.workspaces.first {
+            Button { newConversation(target) } label: { Label("新会话", systemImage: "square.and.pencil") }
         }
     }
 
@@ -895,24 +995,23 @@ struct DrawerView: View {
             Text(hidden > 0 ? "展开其余 \(hidden) 个会话" : "收起")
                 .font(.footnote)
                 .foregroundStyle(Palette.secondary)
-                .padding(.leading, 46)
+                .padding(.leading, titleEdge)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .plainRow()
     }
 
     /// The base five, raised (up to fifty) to keep the current, running and waiting sessions in view.
     private func shownCount(_ group: SessionGroup) -> Int {
         if let explicit = watermark[group.id] { return min(explicit, group.rows.count) }
         var count = min(Self.baseRows, group.rows.count)
-        for (index, entry) in group.rows.enumerated() where index >= count && index < Self.autoMaxRows {
-            let active: Bool = switch entry {
-            case .local(let session): session.running || app.isWaiting(session.id)
-            case .remote(let session): session.deviceOnline && (session.working || session.waiting)
+        for index in count..<max(count, min(group.rows.count, Self.autoMaxRows)) {
+            let active: Bool = switch group.rows {
+            case .local(let sessions): sessions[index].running || app.isWaiting(sessions[index].id)
+            case .remote(let sessions): sessions[index].deviceOnline && (sessions[index].working || sessions[index].waiting)
             }
-            if entry.id == selection || active { count = index + 1 }
+            if active || (selection != nil && group.rows.id(at: index) == selection) { count = index + 1 }
         }
         return count
     }
@@ -935,9 +1034,17 @@ struct DrawerView: View {
 
     /// The group whose rows show the current session. A new conversation is blank and
     /// in none until its first message, when it shows up here.
+    /// Asked at every redraw, so looked up, not searched for in the groups.
     private var selectionRowGroupId: String? {
-        guard let selection else { return nil }
-        return groups.first { $0.rows.contains { $0.id == selection } }?.id
+        guard grouping != .time, let selection else { return nil }
+        if let id = RemoteStore.sessionId(of: selection) {
+            guard remote.signedIn, let session = remote.sessions[id], !session.archived, remote.device(session.deviceId) != nil else { return nil }
+            if grouping == .device { return Self.groupId(device: session.deviceId) }
+            return session.projectId.map { Self.groupId(project: $0) } ?? Self.groupId(looseOn: session.deviceId)
+        }
+        let workspace = app.workspace(of: selection)
+        guard app.sessions(in: workspace).contains(where: { $0.id == selection }) else { return nil }
+        return grouping == .device ? Self.groupId(device: "") : workspace?.id ?? Self.ungrouped
     }
 
     /// Opens the group of a session just switched to (a new conversation's is its
@@ -961,75 +1068,48 @@ struct DrawerView: View {
 
     @ViewBuilder
     private var timeList: some View {
-        let rows = timeEntries
-        if rows.isEmpty { emptyRow("暂无会话") }
-        let periods = Dictionary(grouping: rows, by: period(of:))
-        ForEach(Period.allCases, id: \.self) { period in
-            if let members = periods[period] {
-                Text(period.title)
-                    .font(.footnote)
-                    .foregroundStyle(Palette.secondary)
-                    .padding(.leading, 14)
-                    .padding(.top, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityAddTraits(.isHeader)
-                    .plainRow()
-                ForEach(members) { entry in flatRow(entry) }
-            }
-        }
+        let lines = current { timeLines }
+        if lines.isEmpty { emptyRow("暂无会话") }
+        ForEach(lines) { LineView(list: self, line: $0) }
     }
 
-    /// A row outside any group says where it is: its place, and whose machine once there are several.
-    @ViewBuilder
-    private func flatRow(_ entry: Entry) -> some View {
-        switch entry {
-        case .local(let session):
-            row(session, subtitle: placeLine(of: session), phoneTag: remote.signedIn)
-        case .remote(let session):
-            remoteRow(session, machine: true, detail: remote.place(of: session))
+    /// Every session, this phone's and the computers': pinned, then most recent, under the day or
+    /// week it is from. Sorted by what decides the order alone (as `RemoteStore.ordered`).
+    private var timeLines: [Line] {
+        let local = Rows.local(timeRows), away = Rows.remote(remote.signedIn ? remote.listed() : [])
+        var keys: [(pinned: Bool, date: Date, remote: Bool, index: Int)] = []
+        keys.reserveCapacity(local.count + away.count)
+        if case .local(let sessions) = local {
+            let pinned = Set(app.pinned)
+            for (index, session) in sessions.enumerated() { keys.append((pinned.contains(session.id), session.updatedAt, false, index)) }
         }
-    }
-
-    /// Every session, this phone's and the computers': pinned, then most recent.
-    private var timeEntries: [Entry] {
-        let local = timeRows.map(Entry.local)
-        guard remote.signedIn else { return local }
-        return (local + remote.listed().map(Entry.remote)).sorted { lhs, rhs in
-            let lp = isPinned(lhs), rp = isPinned(rhs)
-            if lp != rp { return lp }
-            return lhs.date > rhs.date
+        if case .remote(let sessions) = away {
+            for (index, session) in sessions.enumerated() { keys.append((session.pinned, session.sortAt, true, index)) }
         }
-    }
+        keys.sort { $0.pinned != $1.pinned ? $0.pinned : $0.date > $1.date }
 
-    private func isPinned(_ entry: Entry) -> Bool {
-        switch entry {
-        case .local(let session): app.isPinned(session.id)
-        case .remote(let session): session.pinned
+        let now = Date.now, calendar = Calendar.current
+        let day = calendar.dateInterval(of: .day, for: now), week = calendar.dateInterval(of: .weekOfYear, for: now)
+        func isIn(_ interval: DateInterval?, _ date: Date) -> Bool { interval.map { date >= $0.start && date < $0.end } ?? false }
+        var periods: [Period: [Line]] = [:]
+        for key in keys {
+            let period: Period = key.pinned ? .pinned : isIn(day, key.date) ? .today : isIn(week, key.date) ? .week : .earlier
+            let rows = key.remote ? away : local
+            periods[period, default: []].append(Line(id: rows.id(at: key.index), kind: .session(rows, key.index, .flat)))
         }
-    }
-
-    private func period(of entry: Entry) -> Period {
-        isPinned(entry) ? .pinned : Self.period(of: entry.date)
+        return Period.allCases.flatMap { period in
+            periods[period].map { [Line(id: "period:\(period)", kind: .period(period))] + $0 } ?? []
+        }
     }
 
     /// Every session of the list: pinned, then most recent.
     private var timeRows: [SessionSummary] {
-        allSessions(includeArchived: false).sorted { lhs, rhs in
-            let lp = app.pinned.firstIndex(of: lhs.id), rp = app.pinned.firstIndex(of: rhs.id)
-            if (lp != nil) != (rp != nil) { return lp != nil }
-            if let lp, let rp { return lp < rp }
-            return lhs.updatedAt > rhs.updatedAt
-        }
+        app.inListOrder(allSessions(includeArchived: false))
     }
 
     private func allSessions(includeArchived: Bool) -> [SessionSummary] {
         app.workspaces.flatMap { app.sessions(in: $0, includeArchived: includeArchived) }
             + app.sessions(in: nil, includeArchived: includeArchived)
-    }
-
-    static func period(of date: Date, now: Date = .now, calendar: Calendar = .current) -> Period {
-        if calendar.isDate(date, inSameDayAs: now) { return .today }
-        return calendar.isDate(date, equalTo: now, toGranularity: .weekOfYear) ? .week : .earlier
     }
 
     private var archivedRows: [SessionSummary] {
@@ -1040,7 +1120,7 @@ struct DrawerView: View {
     /// so nothing here selects or starts a conversation.
     static func archive() -> DrawerView {
         DrawerView(selection: nil, workspace: nil, rowFrames: DrawerRowFrames(),
-                   select: { _ in }, newConversation: { _ in }, openSchedules: {}, openCordis: {},
+                   select: { _ in }, newSession: {}, newConversation: { _ in }, openSchedules: {}, openCordis: {},
                    openSignIn: {}, style: .archived)
     }
 
@@ -1056,10 +1136,8 @@ struct DrawerView: View {
             let rows = archivedRows
             let away = remote.listed(archived: true)
             if rows.isEmpty, away.isEmpty { emptyRow("暂无已归档会话") }
-            ForEach(rows) { session in row(session, subtitle: placeLine(of: session)) }
-            ForEach(away) { session in
-                remoteRow(session, machine: true, detail: remote.place(of: session))
-            }
+            ForEach(lines(.local(rows), .placedFlat)) { LineView(list: self, line: $0) }
+            ForEach(lines(.remote(away), .flat)) { LineView(list: self, line: $0) }
         }
         .sessionList()
         .background(Palette.background)
@@ -1085,6 +1163,10 @@ struct DrawerView: View {
         .permanentDeleteConfirmation(item: $deleting, title: { Text(deleteTitle($0)) }, detail: { _ in Text("删除后无法恢复。") }) { request in
             Task { await delete(request.ids) }
         }
+    }
+
+    private func lines(_ rows: Rows, _ look: Line.Look) -> [Line] {
+        (0..<rows.count).map { Line(id: rows.id(at: $0), kind: .session(rows, $0, look)) }
     }
 
     /// Archived conversations to delete for good; `title` names the one when there is one.
@@ -1209,13 +1291,11 @@ struct DrawerView: View {
 
     // MARK: Rows
 
-    /// The leading mark, by the web's status order: waiting, running, subagents
+    /// What a session is at, by the web's status order: waiting, running, subagents
     /// running, an unread completion; an idle row with an active task shows a clock.
     @ViewBuilder
-    private func leading(_ session: SessionSummary) -> some View {
-        if app.isArchived(session.id) {
-            Color.clear
-        } else if app.isWaiting(session.id) {
+    private func status(_ session: SessionSummary) -> some View {
+        if app.isWaiting(session.id) {
             StatusDot(state: .waiting)
         } else if session.running {
             StatusDot(state: .running)
@@ -1225,52 +1305,77 @@ struct DrawerView: View {
         } else if app.completionUnread.contains(session.id) {
             Circle().fill(Palette.ink).frame(width: 7, height: 7).accessibilityLabel(Text("已完成"))
         } else if !app.activeSchedules(of: session.id).isEmpty {
-            Image(systemName: "clock").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.secondary)
+            Image(systemName: "clock").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.faint)
                 .accessibilityLabel(Text("有定时任务"))
-        } else {
-            Color.clear
         }
     }
 
-    /// A session: status mark, title (and the small line under it), then a waiting label or the relative time.
+    /// At work, or done and not looked at yet: said in the time's place. What waits for the person
+    /// says so in words there.
+    private func hasStatus(_ session: SessionSummary) -> Bool {
+        guard app.pendingLabel(of: session.id) == nil else { return false }
+        return app.isWaiting(session.id) || session.running || app.runningSubagentCount(of: session.id) > 0 || app.completionUnread.contains(session.id)
+    }
+
+    /// The titles of the drawer are a size down, as everything in it is.
+    private var titleFont: Font { style == .sidebar ? .subheadline : .callout }
+    /// Where a row's title starts: past the agent's mark when rows have one.
+    private var titleEdge: CGFloat { marks ? SessionMark.edge + (style == .sidebar ? 34 : SessionMark.width + SessionMark.spacing) : SessionMark.edge }
+    /// Of the mark: in the drawer the titles are in line with the names of the rows above them.
+    private var markColumn: CGFloat { titleEdge - SessionMark.edge - SessionMark.spacing }
+
+    /// A session: title (and the small line under it), then what it is at or the relative time.
     /// An archived row does not open, as on the web: it offers to come back instead.
-    private func row(_ session: SessionSummary, indent: Bool = false, subtitle: String? = nil, phoneTag: Bool = false) -> some View {
+    private func row(_ session: SessionSummary, subtitle: String?) -> some View {
+        rowContent(session, subtitle: subtitle)
+            .listed(id: session.id, current: session.id == marked, frames: rowFrames,
+                    swipe: { swipeActions(session) }, menu: { menu(for: session) })
+    }
+
+    private func rowContent(_ session: SessionSummary, subtitle: String? = nil, phoneTag: Bool = false) -> some View {
         let current = session.id == marked
         let archived = app.isArchived(session.id)
         let twoLine = subtitle != nil || phoneTag
+        // Beside sessions on computers every row says whose it is, this phone's own agent too.
+        let marks = self.marks
         return Button {
             if archived { app.open(session: session.id) } else { open(session.id) }
         } label: {
-            HStack(alignment: twoLine ? .top : .center, spacing: 8) {
-                leading(session)
-                .frame(width: 14, height: twoLine ? 20 : nil)
+            HStack(alignment: twoLine ? .top : .center, spacing: SessionMark.spacing) {
+                if marks { SessionMark(agent: "dsh", twoLine: twoLine).frame(width: markColumn) }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(app.title(of: session.id))
-                        .font(.subheadline)
+                        .font(titleFont)
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
                     if twoLine {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             if phoneTag { MachineTag(name: ThisDevice.name, symbol: ThisDevice.symbol) }
                             if let subtitle { Text(subtitle).font(.caption).foregroundStyle(Palette.secondary).lineLimit(1) }
                         }
                     }
                 }
                 Spacer(minLength: 4)
-                if app.isPinned(session.id) && !archived {
-                    Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Palette.faint)
+                HStack(spacing: 8) {
+                    if app.isPinned(session.id) && !archived {
+                        Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Palette.faint)
+                    }
+                    if archived {
+                        Image(systemName: "archivebox").font(.caption).foregroundStyle(Palette.faint)
+                    } else if hasStatus(session) {
+                        status(session)
+                    } else if let pending = app.pendingLabel(of: session.id) {
+                        Text(pending)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Palette.waiting)
+                    } else {
+                        status(session)
+                        RowTime(date: session.updatedAt)
+                    }
                 }
-                if archived {
-                    Image(systemName: "archivebox").font(.caption).foregroundStyle(Palette.faint)
-                } else if let pending = app.pendingLabel(of: session.id) {
-                    Text(pending)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Palette.waiting)
-                } else {
-                    Text(Self.relative(session.updatedAt)).font(.caption).foregroundStyle(Palette.faint)
-                }
+                .modifier(LevelWithTitle(twoLine: twoLine))
             }
-            .padding(.leading, indent ? 22 : 4)
+            .padding(.leading, SessionMark.edge)
             .padding(.trailing, 12)
             .padding(.vertical, twoLine ? 8 : 3)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -1279,47 +1384,42 @@ struct DrawerView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(current ? .isSelected : [])
-        .swipeActions(edge: .leading) {
-            if !archived {
-                Button {
-                    Haptics.tap()
-                    Task { await app.setPinned(session.id, !app.isPinned(session.id)) }
-                } label: {
-                    Label(app.isPinned(session.id) ? "取消置顶" : "置顶", systemImage: app.isPinned(session.id) ? "pin.slash" : "pin")
-                }
-                .tint(Palette.secondary)
-            }
-        }
-        // No full swipe: a long leftward swipe is how the drawer closes, and must not archive.
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if style == .archived, archived, !session.running {
-                // No destructive role: the list would take the row out at once and not put it back
-                // when the confirmation is cancelled.
-                Button {
-                    deleting = DeleteRequest(ids: [session.id], title: app.title(of: session.id))
-                } label: {
-                    Label("删除", systemImage: "trash")
-                }
-                .tint(Palette.swipeDestructive)
-            }
+    }
+
+    /// All on a left swipe, as in the Bot list: a right swipe is the one that opens the sidebar.
+    @ViewBuilder
+    private func swipeActions(_ session: SessionSummary) -> some View {
+        let archived = app.isArchived(session.id)
+        if style == .archived, archived, !session.running {
+            // No destructive role: the list would take the row out at once and not put it back
+            // when the confirmation is cancelled.
             Button {
-                Haptics.tap()
-                Task { if archived { await app.unarchive(session.id) } else { await app.archive(session.id) } }
+                deleting = DeleteRequest(ids: [session.id], title: app.title(of: session.id))
             } label: {
-                Label(archived ? "取消归档" : "归档", systemImage: archived ? "tray.and.arrow.up" : "archivebox")
+                Label("删除", systemImage: "trash")
             }
-            .tint(Palette.swipe)
+            .tint(Palette.swipeDestructive)
         }
-        .contextMenu { menu(for: session) }
-        .reportsFrame(session.id, to: rowFrames)
-        // Outermost: below the frame report the list no longer sees them.
-        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
-        .listRowSeparator(.hidden)
-        .listRowBackground(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(current ? Palette.bubble : .clear)
-                .padding(.horizontal, 8)
-        )
+        Button {
+            Haptics.tap()
+            Task { if archived { await app.unarchive(session.id) } else { await app.archive(session.id) } }
+        } label: {
+            Label(archived ? "取消归档" : "归档", systemImage: archived ? "tray.and.arrow.up" : "archivebox")
+        }
+        .tint(archived ? Palette.swipe : Palette.secondary)
+        if !archived {
+            pinButton(app.isPinned(session.id)) { Task { await app.setPinned(session.id, !app.isPinned(session.id)) } }
+        }
+    }
+
+    private func pinButton(_ pinned: Bool, toggle: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            toggle()
+        } label: {
+            Label(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin")
+        }
+        .tint(Palette.swipeBeside)
     }
 
     // MARK: Sessions on a computer
@@ -1345,7 +1445,14 @@ struct DrawerView: View {
     /// A session on a computer, in the shape of a local row: the same marks, the agent on the
     /// small line and, where the list does not already say it, its machine as a tag. One whose
     /// computer is away is dimmed: it opens, but only to its history.
-    private func remoteRow(_ session: RemoteSession, indent: Bool = false, machine: Bool = false, detail: String?) -> some View {
+    private func remoteRow(_ session: RemoteSession, machine: Bool, detail: String?) -> some View {
+        let id = RemoteStore.selection(session.id)
+        return remoteContent(session, machine: machine, detail: detail)
+            .listed(id: id, current: id == marked, frames: rowFrames,
+                    swipe: { swipeActions(session) }, menu: { menu(for: session) })
+    }
+
+    private func remoteContent(_ session: RemoteSession, machine: Bool = false, detail: String?) -> some View {
         let id = RemoteStore.selection(session.id)
         let current = id == marked
         return Button {
@@ -1357,55 +1464,44 @@ struct DrawerView: View {
                 open(id)
             }
         } label: {
-            RemoteRowLabel(session: session, machine: machine ? remote.device(session.deviceId) : nil, detail: detail, indent: indent,
+            RemoteRowLabel(session: session, machine: machine ? remote.device(session.deviceId) : nil, detail: detail, titleFont: titleFont, markColumn: markColumn,
                            asks: remote.requests[session.id]?.isApproval == false).equatable()
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(current ? .isSelected : [])
         .accessibilityValue(session.deviceOnline ? Text("") : Text("电脑离线"))
-        .swipeActions(edge: .leading) {
-            if !session.archived {
-                Button {
-                    Haptics.tap()
-                    remoteChange { await remote.setPinned(session.id, !session.pinned) }
-                } label: {
-                    Label(session.pinned ? "取消置顶" : "置顶", systemImage: session.pinned ? "pin.slash" : "pin")
-                }
-                .tint(Palette.secondary)
+    }
+
+    @ViewBuilder
+    private func swipeActions(_ session: RemoteSession) -> some View {
+        Button {
+            Haptics.tap()
+            remoteChange { await remote.setArchived(session.id, !session.archived) }
+        } label: {
+            Label(session.archived ? "取消归档" : "归档", systemImage: session.archived ? "tray.and.arrow.up" : "archivebox")
+        }
+        .tint(session.archived ? Palette.swipe : Palette.secondary)
+        if !session.archived {
+            pinButton(session.pinned) { remoteChange { await remote.setPinned(session.id, !session.pinned) } }
+        }
+    }
+
+    @ViewBuilder
+    private func menu(for session: RemoteSession) -> some View {
+        let id = RemoteStore.selection(session.id)
+        if let openInWindow, !session.archived {
+            Button { openInWindow(id) } label: { Label("在新窗口中打开", systemImage: "macwindow.badge.plus") }
+        }
+        if !session.archived {
+            Button { remoteChange { await remote.setPinned(session.id, !session.pinned) } } label: {
+                Label(session.pinned ? "取消置顶" : "置顶会话", systemImage: session.pinned ? "pin.slash" : "pin")
             }
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button {
-                Haptics.tap()
-                remoteChange { await remote.setArchived(session.id, !session.archived) }
-            } label: {
-                Label(session.archived ? "取消归档" : "归档", systemImage: session.archived ? "tray.and.arrow.up" : "archivebox")
-            }
-            .tint(Palette.swipe)
+        Button { app.renameRequest = RenameRequest(target: .session(id), initial: session.title ?? "") } label: { Label("重命名", systemImage: "pencil") }
+        Button { remoteChange { await remote.setArchived(session.id, !session.archived) } } label: {
+            Label(session.archived ? "取消归档" : "归档会话", systemImage: session.archived ? "tray.and.arrow.up" : "archivebox")
         }
-        .contextMenu {
-            if let openInWindow, !session.archived {
-                Button { openInWindow(id) } label: { Label("在新窗口中打开", systemImage: "macwindow.badge.plus") }
-            }
-            if !session.archived {
-                Button { remoteChange { await remote.setPinned(session.id, !session.pinned) } } label: {
-                    Label(session.pinned ? "取消置顶" : "置顶会话", systemImage: session.pinned ? "pin.slash" : "pin")
-                }
-            }
-            Button { app.renameRequest = RenameRequest(target: .session(id), initial: session.title ?? "") } label: { Label("重命名", systemImage: "pencil") }
-            Button { remoteChange { await remote.setArchived(session.id, !session.archived) } } label: {
-                Label(session.archived ? "取消归档" : "归档会话", systemImage: session.archived ? "tray.and.arrow.up" : "archivebox")
-            }
-            Button { copyToPasteboard(session.id); app.showToast(String(localized: "已复制"), tone: .success) } label: { Label("复制会话 ID", systemImage: "doc.on.doc") }
-        }
-        .reportsFrame(id, to: rowFrames)
-        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
-        .listRowSeparator(.hidden)
-        .listRowBackground(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(current ? Palette.bubble : .clear)
-                .padding(.horizontal, 8)
-        )
+        Button { copyToPasteboard(session.id); app.showToast(String(localized: "已复制"), tone: .success) } label: { Label("复制会话 ID", systemImage: "doc.on.doc") }
     }
 
     /// A change to a remote session; what the server refuses shows as a toast.
@@ -1419,13 +1515,25 @@ struct DrawerView: View {
     static func relative(_ date: Date, now: Date = .now) -> String {
         let seconds = max(0, now.timeIntervalSince(date))
         let minutes = Int(seconds / 60), hours = minutes / 60, days = hours / 24
-        if minutes < 1 { return String(localized: "刚刚") }
-        if hours < 1 { return String(localized: "\(minutes)分钟") }
-        if days < 1 { return String(localized: "\(hours)小时") }
-        if days < 30 { return String(localized: "\(days)天") }
-        if days < 365 { return String(localized: "\(days / 30)个月") }
-        return String(localized: "\(days / 365)年")
+        // A long list draws one of these on every row, and looking the words up each time shows in
+        // the scrolling: there are only a few dozen of them, kept once read.
+        let (unit, count) = minutes < 1 ? (0, 0) : hours < 1 ? (1, minutes) : days < 1 ? (2, hours) : days < 30 ? (3, days) : days < 365 ? (4, days / 30) : (5, days / 365)
+        let key = unit * 1_000_000 + count
+        if let said = relativeWords.withLock({ $0[key] }) { return said }
+        let said = switch unit {
+        case 0: String(localized: "刚刚")
+        case 1: String(localized: "\(count)分钟")
+        case 2: String(localized: "\(count)小时")
+        case 3: String(localized: "\(count)天")
+        case 4: String(localized: "\(count)个月")
+        default: String(localized: "\(count)年")
+        }
+        relativeWords.withLock { $0[key] = said }
+        return said
     }
+
+    /// `relative`'s words, by unit and count. A change of language restarts the app.
+    private static let relativeWords = OSAllocatedUnfairLock<[Int: String]>(initialState: [:])
 
     /// The web row menu, in its order: pin, rename, fork, archive, copy the id; 删除会话 beside archive.
     @ViewBuilder
@@ -1463,21 +1571,18 @@ struct DrawerView: View {
     }
 }
 
-/// Whose machine a session is on: a small tag, so it reads at a glance among rows of text.
+/// Whose machine a session or a project is on: small and grey, it is not what a list is read for.
 struct MachineTag: View {
     let name: String
     let symbol: String
     var dimmed = false
 
     var body: some View {
-        HStack(spacing: 3) {
-            Image(systemName: symbol).font(.system(size: 9, weight: .semibold))
-            Text(name).font(.caption2.weight(.semibold)).lineLimit(1)
+        HStack(spacing: 4) {
+            Image(systemName: symbol).font(.system(size: 10, weight: .medium))
+            Text(name).font(.caption).lineLimit(1)
         }
-        .foregroundStyle(dimmed ? Palette.secondary : Palette.ink)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(Palette.control, in: Capsule())
+        .foregroundStyle(dimmed ? Palette.faint : Palette.secondary)
         .accessibilityElement(children: .combine)
     }
 }
@@ -1500,6 +1605,38 @@ struct SearchPageClose: ViewModifier {
     }
 }
 
+/// Whose session a row is: the agent's own mark, ahead of the title.
+private struct SessionMark: View {
+    static let spacing: CGFloat = 10
+    static let width: CGFloat = 16
+    /// Where every line of the list starts: a group's name, a mark, a title with none.
+    static let edge: CGFloat = 12
+    let agent: String
+    let twoLine: Bool
+    @ScaledMetric(relativeTo: .callout) private var size = Self.width
+
+    var body: some View {
+        RemoteAgentMark(type: agent, size: size)
+            .foregroundStyle(Palette.secondary.opacity(0.75))
+            .modifier(LevelWithTitle(twoLine: twoLine))
+    }
+}
+
+/// In a row of two lines, level with the title rather than with the two together.
+private struct LevelWithTitle: ViewModifier {
+    let twoLine: Bool
+    @ScaledMetric(relativeTo: .callout) private var line: CGFloat = 21
+    func body(content: Content) -> some View { content.frame(height: twoLine ? line : nil) }
+}
+
+/// When a session last moved, at the end of its row.
+private struct RowTime: View {
+    let date: Date
+    var body: some View {
+        Text(DrawerView.relative(date)).font(.caption.monospacedDigit()).foregroundStyle(Palette.faint).fixedSize()
+    }
+}
+
 /// What a remote session's row shows. Compared by value: the list is told of every push from
 /// the server, and a row whose session did not change is not drawn again.
 private struct RemoteRowLabel: View, Equatable {
@@ -1508,56 +1645,56 @@ private struct RemoteRowLabel: View, Equatable {
     let machine: RemoteDevice?
     /// Where it is, as far as the group above does not say; nil for a row of one line.
     let detail: String?
-    let indent: Bool
+    let titleFont: Font
+    let markColumn: CGFloat
     /// What it waits for is known to be an answer, not a go-ahead.
     let asks: Bool
 
     var body: some View {
         let live = session.deviceOnline && !session.archived
-        HStack(alignment: .top, spacing: 8) {
-            Group {
-                if !live {
-                    Color.clear
-                } else if session.waiting {
-                    StatusDot(state: .waiting)
-                } else if session.working {
-                    StatusDot(state: .running)
-                } else if session.hasUnread {
-                    Circle().fill(Palette.ink).frame(width: 7, height: 7).accessibilityLabel(Text("已完成"))
-                } else {
-                    Color.clear
-                }
-            }
-            .frame(width: 14, height: 20)
+        let twoLine = machine != nil || detail != nil
+        HStack(alignment: twoLine ? .top : .center, spacing: SessionMark.spacing) {
+            SessionMark(agent: session.agentType, twoLine: twoLine).frame(width: markColumn)
             VStack(alignment: .leading, spacing: 4) {
-                Text(session.displayTitle).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(1)
-                if machine != nil || detail != nil {
-                    HStack(spacing: 6) {
+                Text(session.displayTitle).font(titleFont).foregroundStyle(Palette.ink).lineLimit(1)
+                if twoLine {
+                    HStack(spacing: 8) {
                         if let machine { MachineTag(name: machine.name, symbol: machine.symbol, dimmed: !machine.online) }
                         if let detail { Text(detail).font(.caption).foregroundStyle(Palette.secondary).lineLimit(1) }
                     }
                 }
             }
             Spacer(minLength: 4)
-            if session.pinned, !session.archived {
-                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Palette.faint)
+            HStack(spacing: 8) {
+                if session.pinned, !session.archived {
+                    Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Palette.faint)
+                }
+                if session.archived {
+                    Image(systemName: "archivebox").font(.caption).foregroundStyle(Palette.faint)
+                } else if live, session.waiting {
+                    Text(asks ? "等你回答" : "等你允许").font(.caption.weight(.medium)).foregroundStyle(Palette.waiting)
+                } else if live, session.working {
+                    StatusDot(state: .running)
+                } else if live, session.hasUnread {
+                    Circle().fill(Palette.ink).frame(width: 7, height: 7).accessibilityLabel(Text("已完成"))
+                } else {
+                    RowTime(date: session.sortAt)
+                }
             }
-            if session.archived {
-                Image(systemName: "archivebox").font(.caption).foregroundStyle(Palette.faint)
-            } else if live, session.waiting {
-                Text(asks ? "等你回答" : "等你允许").font(.caption.weight(.medium)).foregroundStyle(Palette.waiting)
-            } else {
-                Text(DrawerView.relative(session.sortAt)).font(.caption).foregroundStyle(Palette.faint)
-            }
+            .modifier(LevelWithTitle(twoLine: twoLine))
         }
-        .padding(.leading, indent ? 22 : 4)
+        .padding(.leading, SessionMark.edge)
         .padding(.trailing, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, twoLine ? 8 : 3)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .opacity(live ? 1 : 0.55)
         .contentShape(Rectangle())
     }
 }
+
+/// Whether the drawer is out, or on its way: its list is brought up to date as it sets off.
+@MainActor @Observable
+final class DrawerWake { var out = false }
 
 /// Where the drawer's session rows are in the window: a horizontal swipe
 /// that starts on one belongs to the row, anywhere else in the drawer it closes it.
@@ -1605,6 +1742,15 @@ private extension View {
     }
 
 
+    /// The name over a group of sessions: small, with room above it, so that the titles are what
+    /// stands out and where one group ends is plain.
+    func groupLine() -> some View {
+        font(.footnote.weight(.semibold))
+            .padding(.horizontal, SessionMark.edge)
+            .padding(.bottom, 6)
+            .frame(minHeight: 46, alignment: .bottom)
+    }
+
     /// A list row with no fill, separator or selection inset (headers, notes).
     func plainRow() -> some View {
         listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
@@ -1620,10 +1766,29 @@ private extension View {
             .scrollDismissesKeyboard(.immediately)
     }
 
-    func reportsFrame(_ id: String, to frames: DrawerRowFrames) -> some View {
-        onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frames.set($0, of: id) }
-            .onAppear { frames.setShown(id, true) }
-            .onDisappear { frames.setShown(id, false) }
+    /// A row of the list: what a swipe and a long press on it offer, and its ground. `id` is the
+    /// session's; a line that is none (a group's name) has nothing to swipe.
+    func listed(id: String?, current: Bool, frames: DrawerRowFrames,
+                @ViewBuilder swipe: () -> some View, @ViewBuilder menu: () -> some View) -> some View {
+        // Nothing on a right swipe, which opens the drawer. No full swipe: a long leftward one is how
+        // the drawer closes, and must not archive.
+        swipeActions(edge: .trailing, allowsFullSwipe: false, content: swipe)
+            .contextMenu(menuItems: menu)
+            .reportsFrame(id, to: frames)
+            // Outermost: below the frame report the list no longer sees them.
+            .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+            .listRowSeparator(.hidden)
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(current ? Palette.bubble : .clear)
+                    .padding(.horizontal, 8)
+            )
+    }
+
+    func reportsFrame(_ id: String?, to frames: DrawerRowFrames) -> some View {
+        onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if let id { frames.set($0, of: id) } }
+            .onAppear { if let id { frames.setShown(id, true) } }
+            .onDisappear { if let id { frames.setShown(id, false) } }
     }
 }
 

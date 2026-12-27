@@ -19,8 +19,9 @@ enum Palette {
     static let swipe = Color(uiColor: UIColor { traits in
         UIColor(named: traits.userInterfaceStyle == .dark ? "TextSecondary" : "Ink") ?? .label
     })
-    /// A swipe action beside one in `secondary` (置顶 beside 隐藏 on the Bot list): the ink in light
-    /// mode, and in dark mode a deeper grey than the secondary, so the two do not run together.
+    /// A swipe action beside one in `secondary` (置顶 beside 隐藏 on the Bot list and beside 归档 on
+    /// the session list): the ink in light mode, and in dark mode a deeper grey than the secondary,
+    /// so the two do not run together.
     static let swipeBeside = Color(uiColor: UIColor { traits in
         UIColor(named: traits.userInterfaceStyle == .dark ? "TextFaint" : "Ink") ?? .label
     })

@@ -1052,13 +1052,16 @@ final class ComposerModel {
         let attachments: [DraftAttachment]
         let spoken: Bool
         let model: (provider: String, model: String, effort: String?)?
+        /// It goes as soon as it is there; not one that only moved with the page (`RemoteNewSession`).
+        let sends: Bool
 
-        init(text: String, quotes: [String], attachments: [DraftAttachment], spoken: Bool, model: (provider: String, model: String, effort: String?)?) {
+        init(text: String, quotes: [String], attachments: [DraftAttachment], spoken: Bool, model: (provider: String, model: String, effort: String?)?, sends: Bool = true) {
             self.text = text
             self.quotes = quotes
             self.attachments = attachments
             self.spoken = spoken
             self.model = model
+            self.sends = sends
         }
 
         static func == (lhs: CarriedDraft, rhs: CarriedDraft) -> Bool { lhs === rhs }
@@ -1092,8 +1095,9 @@ final class ComposerModel {
     /// A draft carried here (`carryOut`): in the input, its attachments uploading again, and sent as
     /// soon as they are up. One that fails to upload stays with its reason, to send again by hand.
     func adopt(_ draft: CarriedDraft) {
-        text = draft.text
-        quotes = draft.quotes
+        // Not to send, it joins what is written here already.
+        if draft.sends || text.isEmpty { text = draft.text } else if !draft.text.isEmpty { text += "\n" + draft.text }
+        if draft.sends { quotes = draft.quotes }
         spoken = draft.spoken
         for var attachment in draft.attachments {
             attachment.stored = nil
@@ -1101,6 +1105,7 @@ final class ComposerModel {
             attachments.append(attachment)
             if attachment.upload != nil { enqueueUpload(attachment.id) }
         }
+        guard draft.sends else { return }
         sendsWhenReady = true
         sendIfReady()
     }

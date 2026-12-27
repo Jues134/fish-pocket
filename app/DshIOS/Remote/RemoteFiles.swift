@@ -1,29 +1,49 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The bytes behind a remote file: kept by the account's server, or read off the computer
-/// through its connector, as the server's own web app reads them.
+/// The bytes behind a remote file, read off its computer a piece at a time.
 enum RemoteFileFetch {
-    static func data(_ attachment: RemoteAttachment, client: RemoteClient, deviceId: String?, cwd: String?, online: Bool = true) async throws -> Data {
+    private static let piece = 4 << 20
+
+    @MainActor
+    static func data(_ attachment: RemoteAttachment, deviceId: String?, cwd: String?) async throws -> Data {
         switch attachment.source {
         case .local(let data): data
-        case .server(let link): try await client.data(at: link)
-        case .device(let root, let path): try await device(path: path, root: root ?? cwd, client: client, deviceId: deviceId, online: online)
+        case .device(let path): try await device(path: path, root: cwd, deviceId: deviceId)
         }
     }
 
-    /// A file on the computer: the connector stages it, and the server hands it over once.
-    static func device(path: String, root: String?, client: RemoteClient, deviceId: String?, online: Bool = true) async throws -> Data {
+    /// The whole file, or its first `limit` bytes.
+    @MainActor
+    static func device(path: String, root: String?, deviceId: String?, limit: Int? = nil) async throws -> Data {
+        try await read(path: path, root: root, deviceId: deviceId, limit: limit).data
+    }
+
+    @MainActor
+    static func read(path: String, root: String?, deviceId: String?, limit: Int?) async throws -> (data: Data, size: Int) {
         guard let deviceId, !deviceId.isEmpty else {
             throw RemoteError(kind: .invalid, message: String(localized: "不知道这个文件在哪台电脑上"))
         }
-        guard online else { throw RemoteError(kind: .offline, message: String(localized: "电脑离线，暂时打不开电脑上的文件")) }
-        let root = root.flatMap { $0.isEmpty ? nil : $0 } ?? "."
-        let value = try await client.post("/connectors/\(RemoteClient.encode(deviceId))/fs/read", ["path": .string(path)], query: ["root": root])
-        guard value["ok"].bool != false, let link = value["result"]["downloadUrl"].string else {
-            throw RemoteError(kind: .rejected, message: value["error"]["message"].string ?? String(localized: "电脑没有返回这个文件"))
+        let store = RemoteStore.shared
+        guard store.device(deviceId)?.usable ?? false, let links = store.links else {
+            throw RemoteError(kind: .offline, message: String(localized: "电脑离线，暂时打不开电脑上的文件"))
         }
-        return try await client.data(at: link)
+        let path = RemoteFileLinks.resolve(path, root: root)
+        var data = Data(), size = 0
+        while true {
+            try Task.checkCancellation()
+            let most = min(piece, limit.map { $0 - data.count } ?? piece)
+            let value = try await links.call(deviceId, RemoteService.device, "fs_read", [
+                "file_path": .string(path), "offset_bytes": .number(Double(data.count)), "max_bytes": .number(Double(most)),
+            ], timeout: .seconds(90))
+            let content = value["content"].string ?? ""
+            guard let bytes = value["encoding"].string == "base64" ? Data(base64Encoded: content) : Data(content.utf8) else { throw RemoteError.unreadable }
+            size = value["size_bytes"].int ?? 0
+            data.append(bytes)
+            // Text comes whole characters at a time, so what was read is the computer's to say.
+            let read = value["bytes_read"].int ?? bytes.count
+            if value["eof"].bool ?? true || read == 0 || data.count >= (limit ?? .max) { return (data, size) }
+        }
     }
 
     /// A copy on the phone for Quick Look, named so it picks the right viewer.

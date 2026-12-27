@@ -353,7 +353,7 @@ private struct WorkbenchTerminal: View {
 
 /// The key strip under the terminal: keys the keyboard lacks scroll sideways, the
 /// terminal list and the keyboard switch stay in reach.
-private struct TerminalKeyBar<Menu: View>: View {
+struct TerminalKeyBar<Menu: View>: View {
     let control: Bool
     let press: (TerminalKey) -> Void
     let paste: (String) -> Void
@@ -631,7 +631,8 @@ struct DiffLinesView: View {
                     .fixedSize(horizontal: !wrap, vertical: true)
                     .padding(.horizontal, 16)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(line.kind == .added ? Palette.addedBackground : line.kind == .removed ? Palette.removedBackground : .clear)
+                    // A rectangle by name: from iOS 27 a plain fill takes the rounding of what it is in, line by line.
+                    .background(line.kind == .added ? Palette.addedBackground : line.kind == .removed ? Palette.removedBackground : .clear, in: Rectangle())
             }
         }
     }

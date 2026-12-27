@@ -2,7 +2,7 @@
 import SwiftUI
 import UIKit
 
-/// `-dshOpen longtimeline`: a long session (`-dshTurns`, 300 by default) loaded a page at a time,
+/// `-dshOpen longtimeline`: a long session (`-dshTurns`, 300 by default; `-dshSays 40` for an agent's long turns) loaded a page at a time,
 /// scrolled through by itself while the frames are timed: the measure for changes to how the
 /// timeline is drawn. It scrolls to the top (loading every older page on the way), back down to
 /// the end, then streams a reply as a send would; each phase's dropped frames go to the log as
@@ -11,7 +11,10 @@ extension TimelineFixture {
     /// One turn of the kinds a long conversation is made of: prose with inline styling and a
     /// formula, a list, a code block, a table, a formula on its own lines; every few turns a tool call.
     static func long(turns: Int) -> [[JSON]] {
-        (1...max(1, turns)).map { turn in
+        // `-dshSays 40`: turns of an agent at work instead, that many things said between its steps.
+        let says = UserDefaults.standard.integer(forKey: "dshSays")
+        if says > 0 { return (1...max(1, turns)).map { agentTurn($0, says: says, closing: true) } }
+        return (1...max(1, turns)).map { turn in
             var content: [JSON] = []
             if turn % 4 == 0 {
                 content.append(call("lc\(turn)", "bash", ["command": .string("swift test --filter Case\(turn)"), "description": "运行测试"]))
@@ -210,7 +213,51 @@ extension SessionModel {
     }
 }
 
+extension SessionModel {
+    /// A turn at work, a step at a time, as `agentTurn` tells it.
+    func debugWork(hold: Bool) async {
+        let turn = (turnInfo.keys.max() ?? 0) + 1
+        let events = TimelineFixture.agentTurn(turn, says: 3, closing: true)
+        debugAppend(Array(events.prefix(2)))
+        for (index, event) in events.dropFirst(2).enumerated() {
+            try? await Task.sleep(for: .milliseconds(1500))
+            if hold, index == 6 { return }
+            debugAppend([event], endStream: index == events.count - 3)
+        }
+    }
+}
+
 extension TimelineFixture {
+    /// A turn that says what it is about to do before each of its steps: one step, then several, then
+    /// one that made two calls, then the answer.
+    static func agentTurn(_ turn: Int, says: Int, closing: Bool) -> [JSON] {
+        let words = ["这条是「动态条」，本意是有任务在跑、或等你批准时，让你随时看到进度。但空闲时它只显示「待命」，没什么用，还占地方。我改成只在有任务时才出现。\n\n顺便查一下刚才中断的发布做到哪一步了。",
+                     "PR 已合并。刚才那条打包命令其实还在后台跑，停在导出这一步，看看卡在哪。同时改动态条。",
+                     "导出还在正常跑，让它继续。改动态条：空闲时整条收起；「最近任务」的入口挪到右上角。"]
+        var events = [user("第 \(turn) 件事：这个条条是什么，感觉好碍事"), event("turn/start", ["turn": .number(Double(turn))])]
+        for index in 0..<says {
+            let id = "aw\(turn)-\(index)"
+            var content: [JSON] = [["type": "text", "text": .string(words[index % words.count])]]
+            content.append(call(id + "a", "bash", ["command": .string("git log --oneline -\(index + 3)"), "description": "查中断的发布进度和动态条代码"]))
+            if index % 3 == 1 {
+                content.insert(["type": "reasoning", "text": "先看导出的日志，再找动态条在哪几处用到。"], at: 1)
+                content.append(call(id + "b", "read", ["file_path": "/tmp/work/README.md"]))
+                content.append(call(id + "c", "edit", ["file_path": "/tmp/work/app/main.swift", "old_string": "print(1)", "new_string": "print(2)"]))
+            }
+            events.append(assistant(turn, id: "am\(turn)-\(index)", content))
+            events.append(result(id + "a", "1a2b3c4 改动态条\n[exit code: 0]"))
+            if index % 3 == 1 {
+                events.append(result(id + "b", "# README"))
+                events.append(result(id + "c", "ok", meta: ["path": "/tmp/work/app/main.swift", "diffs": [["path": "/tmp/work/app/main.swift", "oldText": "print(1)\n", "newText": "print(2)\n"]]]))
+            }
+        }
+        if closing {
+            events.append(assistant(turn, id: "az\(turn)", [["type": "text", "text": "改好了。动态条平时不显示，有任务在跑或等你决定时才出现；「最近任务」挪到了 Bot 页右上角。\n\n发布也做完了，包已经传上去，正在处理。"]]))
+            events.append(event("turn/end", ["turn": .number(Double(turn)), "reason": ["kind": "completed"]]))
+        }
+        return events
+    }
+
     static func debugUser(_ text: String) -> JSON { user(text) }
     static func debugEvent(_ type: String, _ data: JSON) -> JSON { event(type, data) }
     static func debugAssistant(_ turn: Int, text: String) -> JSON { assistant(turn, id: "lm\(turn)", [["type": "text", "text": .string(text)]]) }
@@ -244,6 +291,26 @@ enum OpenTiming {
             await PerfScroller.run("scroll down \(pass)", speed: 700) { true }
         }
         FrameMeter.shared.note("scrolled")
+    }
+}
+
+/// `-dshPerfList YES`: once the 会话 list has settled, it is scrolled to its end and back by itself,
+/// each way timed: the measure for a list of hundreds of workspaces and thousands of sessions.
+@MainActor
+enum ListPerf {
+    private static var ran = false
+
+    static func run(rows: () -> String) async {
+        guard UserDefaults.standard.bool(forKey: "dshPerfList"), !ran else { return }
+        ran = true
+        try? await Task.sleep(for: .seconds(12))
+        FrameMeter.shared.note("list: " + rows())
+        FrameMeter.shared.begin("list at rest")
+        try? await Task.sleep(for: .seconds(3))
+        FrameMeter.shared.end()
+        await PerfScroller.run("list down", speed: 8000) { true }
+        await PerfScroller.run("list up", speed: -8000) { true }
+        FrameMeter.shared.note("list done")
     }
 }
 

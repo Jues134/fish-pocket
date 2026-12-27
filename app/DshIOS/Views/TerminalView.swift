@@ -62,13 +62,54 @@ enum TerminalKey: CaseIterable {
     }
 }
 
+/// A terminal a `TerminalHost` shows: the phone's own (`TerminalConnection`) or one on a computer
+/// (`RemoteTerminalConnection`).
+@MainActor
+protocol TerminalSource: AnyObject {
+    var view: SwiftTerm.TerminalView? { get }
+    /// ctrl is held for the next key; the emulator lets go after that key.
+    var controlActive: Bool { get set }
+    func attach(_ view: SwiftTerm.TerminalView)
+    func write(_ data: String)
+    func resize(cols: Int, rows: Int)
+}
+
+extension TerminalSource {
+    /// Bring up the keyboard for this terminal.
+    func focus() { _ = view?.becomeFirstResponder() }
+
+    /// A key-bar key: its sequence, or (ctrl) a modifier for the next typed key, which
+    /// needs the keyboard up to be typed at all.
+    func press(_ key: TerminalKey) {
+        guard let view else { return }
+        guard let sequence = key.sequence else {
+            view.controlModifier.toggle()
+            controlActive = view.controlModifier
+            if controlActive { focus() }
+            return
+        }
+        if controlActive, key.printable {
+            view.insertText(sequence)
+        } else {
+            view.controlModifier = false
+            write(sequence)
+        }
+    }
+
+    /// Clipboard text as the running program expects a paste, in pieces like any long input.
+    func paste(_ text: String) {
+        let bracketed = view?.getTerminal().bracketedPasteMode == true
+        write(bracketed ? "\u{1b}[200~\(text)\u{1b}[201~" : text)
+    }
+}
+
 /// One terminal the workbench shows (the web's `TerminalView` model). It holds a
 /// `terminal/retain` stream, then attaches; output frames feed the emulator one at
 /// a time, and input is sent in order inside the Host's byte windows. A failed
 /// attachment stays on screen with its status until `connect()` runs again.
 @MainActor
 @Observable
-final class TerminalConnection {
+final class TerminalConnection: TerminalSource {
     enum Phase: Equatable {
         case connecting, connected, disconnected
         case failed(String)
@@ -82,15 +123,14 @@ final class TerminalConnection {
     /// `WebTerminalInfo` of the last snapshot or state frame.
     private(set) var info: JSON = .null
     private(set) var writable = false
-    /// ctrl is held for the next key; the emulator lets go after that key.
-    private(set) var controlActive = false
+    var controlActive = false
 
     var exited: Bool { info["state"].string == "exited" }
 
     @ObservationIgnored private let mux: StreamMux
     @ObservationIgnored private let client: EngineClient
     @ObservationIgnored private let sessionId: String
-    @ObservationIgnored private weak var view: SwiftTerm.TerminalView?
+    @ObservationIgnored private(set) weak var view: SwiftTerm.TerminalView?
     /// Frames that arrived before the view did, oldest first (a snapshot replaces them).
     @ObservationIgnored private var unrendered: [JSON] = []
     @ObservationIgnored private var attachTask: Task<Void, Never>?
@@ -329,9 +369,6 @@ final class TerminalConnection {
         frames.forEach(render)
     }
 
-    /// Bring up the keyboard for this terminal.
-    func focus() { _ = view?.becomeFirstResponder() }
-
     /// Queue terminal input; a long paste splits into pieces that wait for acks (S-93).
     func write(_ data: String) {
         guard writable, let attachment, !data.isEmpty else { return }
@@ -361,30 +398,6 @@ final class TerminalConnection {
             end = text.index(after: end)
         }
         return text[..<end]
-    }
-
-    /// A key-bar key: its sequence, or (ctrl) a modifier for the next typed key, which
-    /// needs the keyboard up to be typed at all.
-    func press(_ key: TerminalKey) {
-        guard let view else { return }
-        guard let sequence = key.sequence else {
-            view.controlModifier.toggle()
-            controlActive = view.controlModifier
-            if controlActive { focus() }
-            return
-        }
-        if controlActive, key.printable {
-            view.insertText(sequence)
-        } else {
-            view.controlModifier = false
-            write(sequence)
-        }
-    }
-
-    /// Clipboard text as the running program expects a paste, in pieces like any long input.
-    func paste(_ text: String) {
-        let bracketed = view?.getTerminal().bracketedPasteMode == true
-        write(bracketed ? "\u{1b}[200~\(text)\u{1b}[201~" : text)
     }
 
     /// Resize only from the writable view; a read-only one keeps the Host's size.
@@ -458,7 +471,7 @@ final class WorkbenchTerminalView: SwiftTerm.TerminalView {
 }
 
 struct TerminalHost: UIViewRepresentable {
-    let connection: TerminalConnection
+    let connection: any TerminalSource
     /// The room it was given: the width of a column or a sheet, not of the screen.
     let width: CGFloat
     var fontSize: CGFloat = 13
@@ -489,8 +502,8 @@ struct TerminalHost: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, TerminalViewDelegate {
-        let connection: TerminalConnection
-        init(connection: TerminalConnection) { self.connection = connection }
+        let connection: any TerminalSource
+        init(connection: any TerminalSource) { self.connection = connection }
 
         func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) {
             MainActor.assumeIsolated { connection.write(String(decoding: data, as: UTF8.self)) }

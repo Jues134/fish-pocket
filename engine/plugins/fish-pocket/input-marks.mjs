@@ -27,7 +27,8 @@
 //   (said on a voice call), `app` (sent by the app for the user: continue,
 //   regenerate, a Mini App), `answer` / `choice` (written / picked in answer
 //   to the agent's question), `scheduled`, `im` and `api` (from an IM channel
-//   or the Bot API through DS Bot), `unknown`. Pictures: `camera`, `library`,
+//   or the Bot API through DS Bot), `remote` (from the user's computer,
+//   ios-phone-host), `unknown`. Pictures: `camera`, `library`,
 //   `paste`, `share`, `file`, `drop`, `unknown`.
 // - `chat`: `session`, `subagent`, `bot` (a chat with one Bot), `group` (a
 //   group member's prompt); a round with no message of the user's takes the
@@ -51,7 +52,7 @@ import { createHash } from 'node:crypto';
 
 export const INPUT_HEADER = 'x-fish-input';
 
-export const TEXT_FORMS = ['typed', 'voice', 'call', 'app', 'answer', 'choice', 'scheduled', 'im', 'api', 'unknown'];
+export const TEXT_FORMS = ['typed', 'voice', 'call', 'app', 'answer', 'choice', 'scheduled', 'im', 'api', 'remote', 'unknown'];
 export const IMAGE_FORMS = ['camera', 'library', 'paste', 'share', 'file', 'drop', 'unknown'];
 export const CHATS = ['session', 'subagent', 'bot', 'group'];
 

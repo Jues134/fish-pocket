@@ -157,6 +157,8 @@ targetTemplates:
         embed: false
       # WebRTC's echo canceller for the voice call (native/aec3).
       - target: DshAec3
+      # The transport of remote control, Agents Anywhere v3 (native/meshcall).
+      - target: MeshCall
       - sdk: Security.framework
       - sdk: ImageIO.framework
       - sdk: CoreGraphics.framework
@@ -296,7 +298,7 @@ targetTemplates:
         # ProMotion: without this an iPhone app stays at 60 Hz.
         CADisableMinimumFrameDurationOnPhone: true
         # 输入框的「拍照」(C-104)，和远程控制的扫码登录。
-        NSCameraUsageDescription: 拍照后作为附件发给智能体，或扫描电脑上的登录二维码。Mini App 也能用它扫码；你允许过的 Mini App 还能在页面里显示相机画面。
+        NSCameraUsageDescription: 拍照后作为附件发给智能体，或扫描电脑上的二维码来登录、连接电脑。Mini App 也能用它扫码；你允许过的 Mini App 还能在页面里显示相机画面。
         # 本机能力「日历」。这条弹窗是用户在点「允许」前唯一一次被告知的机会，
         # 所以第二句写明数据会随对话发出去（docs/native-services.md §6.2.1）。
         # iOS 17 起读日历必须要 full access，没有只读档。
@@ -340,7 +342,10 @@ targetTemplates:
         # Only standard TLS/HTTPS through Security.framework and Node's OpenSSL; no proprietary crypto.
         ITSAppUsesNonExemptEncryption: false
         # 连局域网地址时（自己添加的 http 连接器、ComfyUI、智能体访问家里的设备），iOS 先弹「本地网络」授权。
-        NSLocalNetworkUsageDescription: 连接你填写的局域网地址，比如家里电脑上的连接器（MCP 服务）或 ComfyUI。智能体按你的要求访问局域网里的设备时也会用到。
+        NSLocalNetworkUsageDescription: 远程控制直接连接同一个网络里的电脑，以及连接你填写的局域网地址，比如家里电脑上的连接器（MCP 服务）或 ComfyUI。智能体按你的要求访问局域网里的设备时也会用到。
+        # 同一个网络里开了「允许局域网连接」的电脑（Agents Anywhere）自己报出的名字，「直接连接电脑」里列出来。
+        NSBonjourServices:
+          - _agents-anywhere._tcp
         # The engine serves plain HTTP on 127.0.0.1 only.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -684,6 +689,22 @@ targets:
         GCC_WARN_INHIBIT_ALL_WARNINGS: YES
         # RTC_CHECK puts __FILE__ into the binary: not the build machine's home directory.
         OTHER_CFLAGS: ["$(inherited)", "$(DSH_MACRO_PREFIX_MAP)"]
+        SKIP_INSTALL: YES
+  # MeshCall's own Swift client, copied by scripts/vendor-meshcall.sh: a module of its own, since it
+  # has names the app uses too. It is written for Swift 6's concurrency checks.
+  MeshCall:
+    type: library.static
+    platform: iOS
+    sources:
+      - path: ../native/meshcall
+        excludes:
+          - "**/LICENSE"
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        PRODUCT_BUNDLE_IDENTIFIER: com.wsw.meshcall
+        # Its few strings are for developers and logs, not for the app's String Catalog.
+        SWIFT_EMIT_LOC_STRINGS: NO
         SKIP_INSTALL: YES
 schemes:
   # The app with a local App Store (StoreKit/FishPocket.storekit): the Fish Pocket packs and

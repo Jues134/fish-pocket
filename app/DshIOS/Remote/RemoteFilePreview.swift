@@ -21,28 +21,8 @@ enum RemoteFile: Hashable {
         case .device(_, _, let path):
             return path
         case .attachment(let attachment, _, _):
-            if case .device(_, let path) = attachment.source { return path }
+            if case .device(let path) = attachment.source { return path }
             return nil
-        }
-    }
-
-    fileprivate var deviceId: String? {
-        switch self {
-        case .device(let id, _, _): id
-        case .attachment(_, let id, _): id
-        }
-    }
-
-    /// Offline computers are said so before anything is asked of them.
-    @MainActor fileprivate var online: Bool {
-        guard let deviceId else { return true }
-        return RemoteStore.shared.device(deviceId)?.online ?? true
-    }
-
-    @MainActor fileprivate var client: RemoteClient {
-        get throws {
-            guard let client = RemoteStore.shared.client else { throw RemoteError(kind: .unauthorized, message: String(localized: "尚未登录")) }
-            return client
         }
     }
 
@@ -50,35 +30,30 @@ enum RemoteFile: Hashable {
     @MainActor func data() async throws -> Data {
         switch self {
         case .device(let deviceId, let root, let path):
-            try await RemoteFileFetch.device(path: path, root: root, client: client, deviceId: deviceId, online: online)
+            try await RemoteFileFetch.device(path: path, root: root, deviceId: deviceId)
         case .attachment(let attachment, let deviceId, let cwd):
-            try await RemoteFileFetch.data(attachment, client: client, deviceId: deviceId, cwd: cwd, online: online)
+            try await RemoteFileFetch.data(attachment, deviceId: deviceId, cwd: cwd)
         }
     }
 
     /// The file as text, at most its first megabyte; nil when it is not text.
     @MainActor func text() async throws -> (text: String, truncated: Bool, size: Int?)? {
         let limit = 1_048_576
-        guard case .device(let deviceId, let root, let path) = self else {
-            let data = try await data()
-            let head = data.prefix(limit)
-            var text = String(data: head, encoding: .utf8)
-            // Cut at the limit, the last character may be split.
-            if text == nil, data.count > limit {
-                text = (1...3).lazy.compactMap { String(data: head.dropLast($0), encoding: .utf8) }.first
+        let head: Data, size: Int
+        switch self {
+        case .device(let deviceId, let root, let path):
+            (head, size) = try await RemoteFileFetch.read(path: path, root: root, deviceId: deviceId, limit: limit)
+        case .attachment(let attachment, let deviceId, let cwd):
+            switch attachment.source {
+            case .local(let data): (head, size) = (data.prefix(limit), data.count)
+            case .device(let path): (head, size) = try await RemoteFileFetch.read(path: path, root: cwd, deviceId: deviceId, limit: limit)
             }
-            guard let text, !text.contains("\0") else { return nil }
-            return (text, data.count > limit, data.count)
         }
-        guard online else { throw RemoteError(kind: .offline, message: String(localized: "电脑离线，暂时打不开电脑上的文件")) }
-        let folder = root.flatMap { $0.isEmpty ? nil : $0 } ?? "."
-        let value = try await client.post("/connectors/\(RemoteClient.encode(deviceId))/fs/readText",
-                                          ["path": .string(path), "maxBytes": .number(Double(limit))], query: ["root": folder])
-        guard value["ok"].bool != false else {
-            throw RemoteError(kind: .rejected, message: value["error"]["message"].string ?? String(localized: "电脑没有返回这个文件"))
-        }
-        if value["binary"].bool == true { return nil }
-        return (value["content"].string ?? "", value["truncated"].bool ?? false, value["size"].int)
+        var text = String(data: head, encoding: .utf8)
+        // Cut at the limit, the last character may be split.
+        if text == nil, size > head.count { text = (1...3).lazy.compactMap { String(data: head.dropLast($0), encoding: .utf8) }.first }
+        guard let text, !text.contains("\0") else { return nil }
+        return (text, size > head.count, size)
     }
 
     /// Where links in a Markdown file start: the folder it is in, on the same computer.
@@ -98,6 +73,8 @@ struct RemoteFileView: View {
     var lines: ClosedRange<Int>? = nil
     /// The size, when the list it was opened from knows it.
     var size: Int? = nil
+    /// Closes the sheet the page is in.
+    var close: (() -> Void)? = nil
 
     @State private var chosen: FileRenderer?
     @State private var text: [String]?
@@ -166,7 +143,14 @@ struct RemoteFileView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { actions }
+            // Placed here and not by the sheet, whose button would end up inside of this page's own.
+            if let close {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: close) { Image(systemName: "xmark") }.accessibilityLabel("关闭")
+                }
+            }
         }
+        .steadyBar()
         .quickLookPreview($preview)
         .task(id: LoadKey(renderer: renderer, revision: revision)) { await load() }
     }
@@ -394,8 +378,7 @@ struct RemoteFilePreviewSheet: View {
 
     var body: some View {
         NavigationStack {
-            RemoteFileView(file: file, size: size)
-                .closeButton(dismiss)
+            RemoteFileView(file: file, size: size, close: { dismiss() })
         }
         .inkTint()
     }

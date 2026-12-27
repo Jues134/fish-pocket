@@ -480,11 +480,7 @@ struct QueuedMessages: View {
                 }
                 Text(text).lineLimit(4).multilineTextAlignment(.leading)
             }
-            .font(.body)
-            .lineSpacing(3)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .userBubble()
+            .bubbleText()
             .opacity(0.6)
             footer()
         }

@@ -54,7 +54,7 @@ struct SessionBoard {
     }
 }
 
-/// The sessions on a computer that the phone answers for (`RemoteSession.followed`), as the
+/// The sessions on a computer that the phone answers for (Agents Anywhere), as the
 /// same surfaces list them beside the phone's own.
 extension SessionBoard {
     struct Away {
@@ -73,14 +73,14 @@ extension SessionBoard {
     @MainActor
     static func away(in app: AppModel) -> [Away] {
         let remote = app.remote
-        return remote.listed().filter(\.followed).map { session in
+        return remote.listed().map { session in
             let id = RemoteStore.selection(session.id)
             let request = session.waiting ? remote.requests[session.id] : nil
             // A request not read yet is taken for an approval: that is what a session waits with, nearly always.
             let phase: Phase? = !session.needsAttention ? nil
                 : !session.waiting ? .running
                 : request?.isApproval == false ? .question : .approval
-            return Away(id: id, title: session.displayTitle, phase: phase, detail: request?.summary,
+            return Away(id: id, title: session.displayTitle, phase: phase, detail: request?.line,
                         approval: request?.quickAnswers == nil ? nil : request.map { ($0.id, id) },
                         updatedAt: session.sortAt)
         }

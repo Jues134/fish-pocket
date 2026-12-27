@@ -1,10 +1,10 @@
 import Foundation
 
 /// File references in a remote agent's reply, read the way Agents Anywhere's own clients read
-/// them (`web-next/src/lib/session-file-link.ts`): `file://` URIs, percent-encoded, `~`,
+/// them: `file://` URIs, percent-encoded, `~`,
 /// absolute, relative, Windows drive and UNC paths, with the `#L12`, `:12` and `:12:3` line
-/// suffixes agents append. Paths stay as the computer writes them: its server resolves a
-/// relative one against the session's folder.
+/// suffixes agents append. Paths stay as the computer writes them, and are made whole against the
+/// session's folder when they are asked for (`resolve`).
 enum RemoteFileLinks {
     /// A path on the computer and the lines it points at.
     struct Reference: Equatable {
@@ -111,6 +111,16 @@ enum RemoteFileLinks {
         guard let root, !root.isEmpty else { return parent }
         let separator: Character = root.contains("\\") && !root.contains("/") ? "\\" : "/"
         return root.hasSuffix(String(separator)) ? root + parent : root + String(separator) + parent
+    }
+
+    /// The path to ask the computer for: one relative to the session's folder is made whole here,
+    /// since the computer would start it at the home folder.
+    static func resolve(_ path: String, root: String?) -> String {
+        guard !isAbsolute(path), let root, !root.isEmpty else { return path }
+        let separator = root.contains("\\") && !root.contains("/") ? "\\" : "/"
+        var path = Substring(path)
+        while path.hasPrefix("./") || path.hasPrefix(".\\") { path = path.dropFirst(2) }
+        return (root.hasSuffix(separator) ? root : root + separator) + path
     }
 
     /// `/…`, `~…`, `C:\…`, `\\server\…`.

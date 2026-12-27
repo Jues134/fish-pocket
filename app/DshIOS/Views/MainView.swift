@@ -82,6 +82,7 @@ struct MainView: View {
     @State private var roomsOnLeaving: SplitRooms?
     /// A plain reference filled by the drawer's rows.
     @State private var rowFrames = DrawerRowFrames()
+    @State private var drawerWake = DrawerWake()
     /// The 会话 tab's list's rows: not the drawer's, which a swipe over the open drawer asks about.
     @State private var listRowFrames = DrawerRowFrames()
     /// The tab bar's badges, as `HomeBadgeCounter` counts them.
@@ -115,8 +116,11 @@ struct MainView: View {
     /// It was shown: no update toast on top of it this time.
     @State private var newsShown = false
     @State private var globalEdition = false
-    /// 「在电脑上新建会话」, once whatever sheet asked for it has gone.
-    @State private var remoteTarget: RemoteSessionTarget?
+    /// The new-session page on a computer (`RemoteNewSessionPage`), kept as it was left.
+    @State private var remoteStart = RemoteNewSession()
+    /// The session just made on a computer from a page that is no longer in front: its place takes
+    /// it, and the person stays where they went (`began`).
+    @State private var settledAway: String?
     /// The launch has gone back to the page the app was last on (`place`); from then on the page
     /// in front is kept for the next launch. A window opened on a session stays on it.
     @State private var placeRestored: Bool
@@ -147,7 +151,7 @@ struct MainView: View {
         // to whichever of the two was last in front.
         if tab != .sessions, tab != .bot { return nil }
         // On the tab bar the list with nothing pushed is a place too: the next launch stays there.
-        guard botOpen else { return selection.map { "session:\($0)" } ?? "sessions" }
+        guard botOpen else { return shownConversation.map { "session:\($0)" } ?? "sessions" }
         switch botPath.last {
         case .bot(let id)?: return "bot:\(id)"
         case .room(let id)?: return "room:\(id)"
@@ -318,22 +322,15 @@ struct MainView: View {
             setDrawer(false)
             sheet = .remote
         }
-        // Asked for from the sidebar, a conversation or a page inside a sheet: that sheet goes first.
+        // Asked for from the sidebar, a conversation or a page inside a sheet: that sheet goes.
         .onChange(of: app.remoteSessionRequest) { _, request in
             guard let request, scenePhase != .background else { return }
             app.remoteSessionRequest = nil
-            setDrawer(false)
-            let wait = sheet != nil
-            sheet = nil
-            Task {
-                if wait { try? await Task.sleep(for: .milliseconds(450)) }
-                remoteTarget = request
-            }
+            startOnComputer(request)
         }
-        .sheet(item: $remoteTarget) { RemoteNewSessionSheet(target: $0).sheetNotices() }
         // Signed out of remote control (or the server ended it): its conversation has nothing to show.
         .onChange(of: app.remote.signedIn) { _, signedIn in
-            if !signedIn, RemoteStore.sessionId(of: selection) != nil { selection = nil }
+            if !signedIn, onComputer || RemoteStore.sessionId(of: selection) != nil { selection = nil }
         }
         // Its computer was taken off the account: the same.
         .onChange(of: app.remote.departed) { _, gone in
@@ -507,7 +504,8 @@ struct MainView: View {
             navigationMark += 1
             app.currentSession = shownSession
             if id != nil { launchConversationOwed = false }
-            showInTabs(id)
+            if let id, id == settledAway { pushedSession = id } else { showInTabs(id) }
+            settledAway = nil
         }
         // An archived current session leaves the main view (here, the drawer, a follow push).
         .onChange(of: app.archived) { _, archived in
@@ -608,8 +606,14 @@ struct MainView: View {
     /// The conversation the user is looking at (`AppModel.currentSession`): on the tab bar, only
     /// while the 会话 tab is in front.
     private var shownSession: String? {
-        tab != .sessions ? nil : selection
+        tab != .sessions ? nil : shownConversation
     }
+
+    /// The new-session page on a computer is what the 会话 tab shows.
+    private var onComputer: Bool { selection == RemoteNewSession.selection }
+
+    /// `selection` where it is a conversation: that page is none yet.
+    private var shownConversation: String? { onComputer ? nil : selection }
 
     /// Where there is room for the session list beside the conversation, on the tab bar's 会话 tab,
     /// and for the Bot list beside the chat on its Bot tab.
@@ -701,13 +705,11 @@ struct MainView: View {
         // 探索 → 桌宠, and its 从工坊添加 page (`deskpetworkshop`).
         case "deskpet", "deskpetworkshop": tab = .explore; explorePath = [.deskPet]
         case "remote": sheet = .remote
-        // 「在电脑上新建会话」; without a remote sign-in its pickers are empty. Only once the conversation
-        // the app reopens has been pushed: a sheet asked for during that does not come up (iOS 17, and
-        // a slow launch on later systems).
+        // 「在电脑上新建会话」, once the computers are read: without a remote sign-in there is none to show.
         case "remotenew":
             Task {
                 try? await Task.sleep(for: .seconds(5))
-                remoteTarget = RemoteSessionTarget()
+                if app.remote.signedIn { startOnComputer(RemoteSessionTarget()) }
             }
         case "start": Task { await openCredentials(.start) }
         // `credits` goes on to 积分明细 (FishPocketPage pushes it when it sees the argument).
@@ -748,7 +750,7 @@ struct MainView: View {
         case .plugins: SheetStack { PluginsView() }.environment(\.systemLists, true)
         case .schedules: SheetStack { SchedulesView(openSession: open(session:)) }.environment(\.systemLists, true)
         case .signIn: SignInSheet()
-        case .cordis: CordisPanelView(currentSession: selection)
+        case .cordis: CordisPanelView(currentSession: shownConversation)
         case .share: SheetStack { ShareAppPage() }
         case .watch: SheetStack { WatchSetupPage() }
         case .capabilities: SheetStack { NativeCapabilitiesView() }.environment(\.systemLists, true)
@@ -924,7 +926,7 @@ struct MainView: View {
             windowCommandsBox,
             newConversation: {
                 sheet = nil
-                newConversation(in: workspace)
+                newSession()
                 setDrawer(false)
             },
             newWindow: supportsMultipleWindows ? { openWindow(id: DshIOSApp.window) } : nil,
@@ -1004,7 +1006,7 @@ struct MainView: View {
     /// `content` with the drawer over it, from the left, where `on` (`tabDrawerOn`). Off, the same view
     /// without it, so the page under it is not made again as the window widens or narrows.
     private func drawerShell<Content: View>(on: Bool, @ViewBuilder content: () -> Content) -> some View {
-        DrawerSlide(on: on, open: $drawerOpen, rowFrames: rowFrames, page: content(), drawer: drawer)
+        DrawerSlide(on: on, open: $drawerOpen, rowFrames: rowFrames, wake: drawerWake, page: content(), drawer: drawer)
     }
 
     /// Show `id` from wherever it was asked for: over a sheet it closes first.
@@ -1064,7 +1066,7 @@ struct MainView: View {
     }
 
     private func setDrawer(_ open: Bool) {
-        if open { dismissKeyboard() }
+        if open { dismissKeyboard(); drawerWake.out = true }
         withAnimation(.spring(.drawer)) { drawerOpen = open }
     }
 
@@ -1076,14 +1078,20 @@ struct MainView: View {
             workspace: workspace,
             rowFrames: style == .sidebar ? rowFrames : listRowFrames,
             select: { id in botOpen = false; selection = id; showInTabs(id); setDrawer(false) },
-            newConversation: { workspace in botOpen = false; makeCurrent(workspace); newConversation(in: workspace); setDrawer(false) },
+            newSession: { botOpen = false; newSession(); setDrawer(false) },
+            newConversation: { workspace in
+                // Asked for in a workspace of this phone: the next one starts here too.
+                RemoteStarts.shared.pickPhone()
+                botOpen = false; makeCurrent(workspace); newConversation(in: workspace); setDrawer(false)
+            },
             openSchedules: { sheet = .schedules },
             openCordis: { sheet = .cordis },
             openSignIn: { sheet = .signIn },
             searchRequest: searchRequest,
             openInWindow: supportsMultipleWindows ? { openWindow(id: DshIOSApp.window, value: SessionWindow(session: $0)) } : nil,
             openMiniApp: { id in setDrawer(false); MiniAppPresenter.open(id) },
-            style: style
+            style: style,
+            wake: style == .sidebar ? drawerWake : nil
         )
     }
 
@@ -1296,13 +1304,25 @@ struct MainView: View {
     /// A conversation on the 会话 tab's stack. Back is the system's; there is no drawer to open.
     @ViewBuilder
     private func pushedConversation(_ id: String) -> some View {
-        if let remote = RemoteStore.sessionId(of: id) {
+        if id == RemoteNewSession.selection {
+            RemoteNewSessionPage(start: remoteStart, onPhone: startOnPhone, chat: startChat, opened: began, nowhere: {
+                // From another tab, without bringing the person back.
+                if tab == .sessions { startOnPhone(typing: false) } else { selection = nil }
+            })
+                .id(id)
+        } else if let remote = RemoteStore.sessionId(of: id) {
             RemoteConversationView(sessionId: remote, selection: $selection, openDrawer: nil)
                 .id(id)
         } else {
             ConversationView(sessionId: id, selection: $selection, openDrawer: nil, switchWorkspace: { workspace in
                 workspaceId = workspace.id
                 newConversation(in: workspace)
+            }, onComputer: { device, carried, typing in
+                RemoteStarts.shared.pick(computer: device.id)
+                remoteStart.phoneSession = id
+                if let carried { remoteStart.adopt(carried) }
+                remoteStart.takesKeyboard = typing
+                startOnComputer(RemoteSessionTarget(deviceId: device.id))
             })
             .id(id)
         }
@@ -1592,17 +1612,72 @@ struct MainView: View {
         return false
     }
 
+    // MARK: New sessions on a computer
+
+    /// 新会话: where the last one was started, a computer that is there (`RemoteStarts`) or this phone.
+    private func newSession() {
+        if let computer = RemoteStarts.shared.next {
+            startOnComputer(RemoteSessionTarget(deviceId: computer.id))
+        } else {
+            newConversation(in: workspace)
+        }
+    }
+
+    /// The new-session page, on a computer. Nothing is made there until its first message is sent.
+    private func startOnComputer(_ target: RemoteSessionTarget) {
+        remoteStart.open(target)
+        sheet = nil
+        botOpen = false
+        setDrawer(false)
+        // A conversation of this phone still being made gives way to it.
+        navigationMark += 1
+        selection = RemoteNewSession.selection
+        showInTabs(RemoteNewSession.selection)
+    }
+
+    /// The new-session page turned back to this phone, with what is written: to the blank
+    /// conversation it came from, or a new one.
+    private func startOnPhone(typing: Bool) {
+        RemoteStarts.shared.pickPhone()
+        // Agent there, as it is here.
+        ChatModeSwitch.remembersChat = false
+        if let id = remoteStart.phoneSession, let session = app.sessions[id], session.blank, !app.isArchived(id),
+           app.presetId(of: id) != AgentPresetCatalog.chat {
+            if let carried = remoteStart.carryOut() { app.pendingCarried[id] = carried }
+            if typing { app.pendingFocus.insert(id) }
+            selection = id
+        } else {
+            newConversation(in: workspace, focus: typing, from: remoteStart)
+        }
+    }
+
+    /// The new-session page turned to 聊天, which is on this phone, with what is written. The computer
+    /// stays the one Agent is used on: back to Agent there leads back to it.
+    private func startChat(typing: Bool) {
+        ChatModeSwitch.remembersChat = true
+        newConversation(in: workspace, agentPreset: AgentPresetCatalog.chat, focus: typing, from: remoteStart)
+    }
+
+    /// The first message went: the page goes on as the session it made. From another tab, it does
+    /// so without bringing the person back.
+    private func began(_ id: String) {
+        guard onComputer else { return }
+        let next = RemoteStore.selection(id)
+        if tab != .sessions { settledAway = next }
+        selection = next
+    }
+
     /// Open a blank conversation in `workspace` (the engine reuses a blank one there).
     /// `quietly`: one the app makes by itself (at launch), which a failure leaves unsaid.
     /// `fillsSplit`: the 会话 tab's split view has nothing selected, and makes one for its place (`splitOpened`).
-    private func newConversation(in workspace: Workspace?, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false, fillsSplit: Bool = false) {
+    private func newConversation(in workspace: Workspace?, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, focus: Bool = false, quietly: Bool = false, fillsSplit: Bool = false, from page: RemoteNewSession? = nil) {
         guard let workspace else { return }
         // One the app makes by itself never takes the place of one the person asked for.
         let mark = quietly ? navigationMark : beginNavigation()
         Task {
             app.sessionStarts += 1
             defer { app.sessionStarts -= 1 }
-            await startConversation(in: workspace, mark: mark, agentPreset: agentPreset, draft: draft, files: files, prompt: prompt, focus: focus, quietly: quietly, fillsSplit: fillsSplit)
+            await startConversation(in: workspace, mark: mark, agentPreset: agentPreset, draft: draft, files: files, prompt: prompt, focus: focus, quietly: quietly, fillsSplit: fillsSplit, from: page)
         }
     }
 
@@ -1613,8 +1688,9 @@ struct MainView: View {
         return navigationMark
     }
 
-    /// `mark`: the navigation this conversation is for (`beginNavigation`).
-    private func startConversation(in workspace: Workspace, mark: Int, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, carried: ComposerModel.CarriedDraft? = nil, focus: Bool = false, quietly: Bool = false, fillsSplit: Bool = false) async {
+    /// `mark`: the navigation this conversation is for (`beginNavigation`). `page`: the one on a
+    /// computer that it takes the place of; what is written there comes along once it is made.
+    private func startConversation(in workspace: Workspace, mark: Int, agentPreset: String? = nil, draft: String? = nil, files: SharedFiles? = nil, prompt: String? = nil, carried: ComposerModel.CarriedDraft? = nil, focus: Bool = false, quietly: Bool = false, fillsSplit: Bool = false, from page: RemoteNewSession? = nil) async {
         do {
             // A second ask for the same workspace and preset while one is out joins it
             // (`createSession`): both get the same conversation, and the newer one shows it.
@@ -1630,7 +1706,7 @@ struct MainView: View {
                 return
             }
             if let draft { app.pendingDrafts[id] = draft }
-            if let carried { app.pendingCarried[id] = carried }
+            if let carried = carried ?? page?.carryOut() { app.pendingCarried[id] = carried }
             if let files { app.pendingFiles[id] = files }
             if let prompt { app.pendingPrompts[id] = prompt }
             if focus { app.pendingFocus.insert(id) }
@@ -2318,6 +2394,7 @@ private struct DrawerSlide<Page: View, Drawer: View>: View {
     let on: Bool
     @Binding var open: Bool
     let rowFrames: DrawerRowFrames
+    let wake: DrawerWake
     let page: Page
     let drawer: Drawer
     /// How far the finger has moved the drawer from where it rests: rightward while opening,
@@ -2394,6 +2471,7 @@ private struct DrawerSlide<Page: View, Drawer: View>: View {
             }
         }
         .onChange(of: on) { _, on in if !on { drag = 0 } }
+        .onChange(of: open) { _, open in wake.out = open }
         // The first `prepare` a launch makes sets the system's selection feedback up, loading what it
         // needs then and there: tens of milliseconds on the main thread, which fell on the first
         // swipe's first frames (Instruments, on the phone). Made once launch has settled instead.
@@ -2407,6 +2485,7 @@ private struct DrawerSlide<Page: View, Drawer: View>: View {
     /// for this swipe is made ready.
     private func taken() {
         swipe &+= 1
+        wake.out = true
         feedback.prepare()
     }
 
@@ -2421,6 +2500,7 @@ private struct DrawerSlide<Page: View, Drawer: View>: View {
         guard drag != 0 else { return }
         guard let velocity else {
             withAnimation(.spring(.drawer)) { drag = 0 }
+            wake.out = open
             return
         }
         let toOpen = open ? drag + velocity * 0.2 > -width / 2 : drag + velocity * 0.2 > width / 2
@@ -2441,6 +2521,8 @@ private struct DrawerSlide<Page: View, Drawer: View>: View {
             open = toOpen
             drag = 0
         }
+        // Drawn out a little and let go: `open` never changed.
+        wake.out = toOpen
     }
 
     /// When the spring has taken the drawer half the way it had left. The drawer's spring

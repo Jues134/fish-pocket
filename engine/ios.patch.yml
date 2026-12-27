@@ -121,6 +121,10 @@
     # keeping the app running off screen while a dev server is up.
     - id: ios-jobs
       name: ./plugins/ios-jobs/index.mjs
+    # Lets the user's own computer reach the conversations here (远程控制 → 让电脑控制这台手机). Off, and
+    # nothing of it loaded, until the app sends its settings; then it runs in a thread of its own.
+    - id: ios-phone-host
+      name: ./plugins/ios-phone-host/index.mjs
     # Usage statistics of what the agent does in every session (tools, how turns end, what started
     # them), counted only while the app's statistics are on; the app takes the totals when it sends.
     - id: ios-telemetry

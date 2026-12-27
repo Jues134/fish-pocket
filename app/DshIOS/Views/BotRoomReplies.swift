@@ -7,6 +7,7 @@ struct RoomRelayView: View {
     @Environment(\.botTimeline) private var timeline
     let relay: RoomRelay
     let running: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// A member's messages in a row read as one block under its name.
     private struct Block: Identifiable {
@@ -62,7 +63,7 @@ struct RoomRelayView: View {
 
     private func rows(_ replies: [JSON], speaking: [BotInfo], working: Bool, animated: Bool) -> some View {
         let team = app.botTeam
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: ReadingType.at(dynamicTypeSize).rowSpacing) {
             ForEach(Self.stack(replies)) { block in
                 let reply = block.reply
                 let bot = reply["botId"].string.flatMap(team.bot)
@@ -77,9 +78,7 @@ struct RoomRelayView: View {
                 case "user":
                     // What the user added while the round ran.
                     VStack(alignment: .trailing, spacing: 4) {
-                        QuotedText(text: reply["text"].string ?? "").font(.callout)
-                            .padding(.horizontal, 16).padding(.vertical, 10)
-                            .userBubble()
+                        QuotedText(text: reply["text"].string ?? "").bubbleText()
                         if let via = reply["via"].string {
                             Label("来自\(IMPlatform.name(via))", systemImage: "arrow.down.left.circle").font(.caption2).foregroundStyle(Palette.faint)
                         }
@@ -90,6 +89,8 @@ struct RoomRelayView: View {
                     if let line = Self.event(reply, name: bot?.name ?? reply["name"].string ?? String(localized: "有个 Bot")) {
                         RoomEventLine(symbol: line.symbol, text: line.text, tone: line.failed ? Palette.removed : Palette.secondary, bot: bot,
                                       detail: reply["kind"].string == "failed" ? Self.failureDetail(reply) : nil)
+                            // A small line: several in a row stay together between the messages.
+                            .padding(.vertical, -6)
                     }
                 }
             }
@@ -338,6 +339,7 @@ struct RoomMessage: View {
     var length: Int?
     @State private var whole: String?
     @State private var loading = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var text: String { whole ?? texts.map(BotEarlierParts.withoutLongNote).joined(separator: "\n\n") }
 
@@ -356,7 +358,10 @@ struct RoomMessage: View {
                 if let whole {
                     MarkdownView(text: whole)
                 } else {
-                    ForEach(Array(texts.enumerated()), id: \.offset) { _, text in MarkdownView(text: BotEarlierParts.withoutLongNote(text)) }
+                    ForEach(Array(texts.enumerated()), id: \.offset) { index, text in
+                        MarkdownView(text: BotEarlierParts.withoutLongNote(text))
+                            .padding(.top, index > 0 ? ReadingType.at(dynamicTypeSize).paragraphSpacing - 6 : 0)
+                    }
                 }
                 if let file, whole == nil {
                     Button {

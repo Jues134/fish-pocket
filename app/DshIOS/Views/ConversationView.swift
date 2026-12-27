@@ -11,6 +11,8 @@ struct ConversationView: View {
     var openDrawer: (() -> Void)?
     /// Start a new conversation in another workspace (the workspace chip).
     var switchWorkspace: (Workspace) -> Void = { _ in }
+    /// Start it on a computer instead (the device chip), with the draft and whether the keyboard is up.
+    var onComputer: ((RemoteDevice, ComposerModel.CarriedDraft?, Bool) -> Void)?
     /// A Bot's chat or a group chat: its own title in the bar and its cards above the composer.
     var bot: BotChrome?
     @Environment(\.botTimeline) private var botTimeline
@@ -65,13 +67,9 @@ struct ConversationView: View {
     @State private var approvalBatch: Set<String> = []
     @State private var keyboardUp = false
     @State private var composerFocused = false
-    /// The new-conversation page's free height: a short one drops the headline.
-    @State private var heroHeight: CGFloat = .infinity
     /// The mode picked on the new-conversation page (`ChatModeSwitch`) before the session reports
     /// it, for the session it was picked in.
     @State private var pickedPreset: (session: String, preset: String)?
-    /// iPhone Duo held partly open like a laptop: where the fold crosses that page.
-    @State private var heroFold: CGFloat?
     /// A status or composer sheet is up: approvals and questions present once it has gone
     /// (a second sheet can't stack on it, and one that failed to show would be lost).
     @State private var inputSheetUp = false
@@ -157,6 +155,13 @@ struct ConversationView: View {
             case "timeline":
                 try? await Task.sleep(for: .seconds(2))
                 model?.debugLoadFixture(TimelineFixture.events)
+            case "agentturn":
+                // A turn that says things between its steps, then one at work on more of them (`-dshHold YES`
+                // stops it half way).
+                try? await Task.sleep(for: .seconds(2))
+                model?.debugLoadFixture(TimelineFixture.agentTurn(1, says: 3, closing: true))
+                try? await Task.sleep(for: .seconds(2))
+                await model?.debugWork(hold: UserDefaults.standard.bool(forKey: "dshHold"))
             case "longtimeline":
                 // `-dshTurns 300 -dshPage 30 -dshSpeed 2500`: scrolls and streams by itself, timing the frames (`TimelinePerf`).
                 try? await Task.sleep(for: .seconds(2))
@@ -235,6 +240,12 @@ struct ConversationView: View {
     private func isBlank(_ model: SessionModel) -> Bool {
         bot == nil && model.subagentAddress == nil && model.loaded && !model.hasItems && model.live.isEmpty && !model.running
             && model.composer.bubbles.isEmpty
+    }
+
+    /// Draws the rows down from a turn jumped to, before the page scrolls there.
+    private func reveal(_ anchor: String, in model: SessionModel) {
+        let items = model.items, bot = botTimeline
+        viewport.window.reveal(through: anchor, in: items.map(model.rowId), session: model.sessionId) { TimelineList.size(items[$0], bot: bot) }
     }
 
     @ViewBuilder
@@ -359,7 +370,7 @@ struct ConversationView: View {
                     Task {
                         if let anchor = await model.anchor(of: entry) {
                             guard viewport.window.session == model.sessionId else { return }
-                            viewport.window.reveal(through: anchor, in: model.items.map(model.rowId), session: model.sessionId)
+                            reveal(anchor, in: model)
                             jumpTarget = anchor
                         }
                     }
@@ -760,48 +771,40 @@ struct ConversationView: View {
     }
 
     private func hero(_ model: SessionModel) -> some View {
-        let showsHeadline = !keyboardUp && min(heroHeight, heroFold ?? .infinity) >= 220
         let chat = inChat(model)
-        return VStack(spacing: 14) {
-            if showsHeadline {
-                // The web's headline (`conversation.hero.headline`), so both shells greet the same way.
-                Text("探索未至之境").font(.system(size: 34, weight: .bold)).foregroundStyle(Palette.ink)
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            ChatModeSwitch(sessionId: sessionId, model: model, catalog: presets, pending: pendingPreset)
+        return NewSessionHero(keyboardUp: keyboardUp) {
+            // Agent goes on where it was last used, 聊天 is always on this phone.
+            ChatModeSwitch(sessionId: sessionId, model: model, catalog: presets, pending: pendingPreset, agentElsewhere: {
+                guard let onComputer, let device = RemoteStarts.shared.computer else { return false }
+                move(to: device, model, onComputer)
+                return true
+            })
                 .padding(.top, 6)
-            // Side by side while both fit; a narrow window (iPhone Duo closed, Split View) stacks them
-            // instead of folding a name onto two lines.
-            RowOrColumn(spacing: 8) {
-                Menu {
-                    Section("工作区") {
-                        ForEach(app.workspaces.filter { !ChatWorkspace.isIt($0) }) { workspace in
-                            Button { if workspace.id != app.workspace(of: sessionId)?.id { switchWorkspace(workspace) } } label: {
-                                if workspace.id == app.workspace(of: sessionId)?.id { Label(workspace.displayTitle, systemImage: "checkmark") } else { Text(workspace.displayTitle) }
+            VStack(spacing: 8) {
+                if let onComputer, app.remote.signedIn, !app.remote.devices.isEmpty {
+                    NewSessionDeviceChip(current: nil) { device in if let device { move(to: device, model, onComputer) } }
+                }
+                NewSessionChips(spacing: 8) {
+                    Menu {
+                        Section("工作区") {
+                            ForEach(app.workspaces.filter { !ChatWorkspace.isIt($0) }) { workspace in
+                                Button { if workspace.id != app.workspace(of: sessionId)?.id { switchWorkspace(workspace) } } label: {
+                                    if workspace.id == app.workspace(of: sessionId)?.id { Label(workspace.displayTitle, systemImage: "checkmark") } else { Text(workspace.displayTitle) }
+                                }
                             }
                         }
+                        Button { showNewWorkspace = true } label: { Label("添加工作区", systemImage: "folder.badge.plus") }
+                    } label: {
+                        NewSessionChip(title: app.workspace(of: sessionId)?.displayTitle ?? String(localized: "选择工作区"), systemImage: "folder")
                     }
-                    Button { showNewWorkspace = true } label: { Label("添加工作区", systemImage: "folder.badge.plus") }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "folder").foregroundStyle(Palette.secondary)
-                        Text(app.workspace(of: sessionId)?.displayTitle ?? String(localized: "选择工作区")).foregroundStyle(Palette.ink).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(Palette.secondary)
-                    }
-                    .font(.subheadline)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 36)
-                    .background(Palette.field, in: Capsule())
-                    .hitTarget()
+                    .accessibilityLabel(Text("工作区：\(app.workspace(of: sessionId)?.displayTitle ?? "")"))
+                    // Agent's modes; chat is the switch above.
+                    AgentPresetChip(sessionId: sessionId, catalog: presets)
                 }
-                .accessibilityLabel(Text("工作区：\(app.workspace(of: sessionId)?.displayTitle ?? "")"))
-                // Agent's modes; chat is the switch above.
-                AgentPresetChip(sessionId: sessionId, catalog: presets)
             }
-            // The chat mode has no workspace or Agent mode to pick (its conversations go to their own
-            // folder, `ChatWorkspace`): the row keeps its place out of sight, so switching moves nothing
-            // on the page, and says there what the chat can and cannot do.
+            // The chat mode has no device, workspace or Agent mode to pick (it is on this phone, its
+            // conversations in their own folder, `ChatWorkspace`): the rows keep their place out of sight,
+            // so switching moves nothing on the page, and it says there what the chat can and cannot do.
             .opacity(chat ? 0 : 1)
             .allowsHitTesting(!chat)
             .accessibilityHidden(chat)
@@ -818,17 +821,15 @@ struct ConversationView: View {
             }
             .animation(.easeInOut(duration: 0.2), value: chat)
         }
-        .padding(.horizontal, 24)
-        // Centred in what is above the fold, when there is one.
-        .frame(maxWidth: .infinity, maxHeight: heroFold ?? .infinity)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .contentShape(Rectangle())
-        .onTapGesture { dismissKeyboard() }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { LayoutLoopGuard.tick("ConversationHero.height"); heroHeight = $0 }
-        .onGeometryChange(for: CGFloat?.self) { proxy in
-            proxy.fold.flatMap { $0.width > $0.height ? $0.minY : nil }
-        } action: { heroFold = $0 }
-        .animation(.snappy(duration: 0.2), value: showsHeadline)
+    }
+
+    /// The same page on a computer, with what is written here. While a video is still being read
+    /// (`carryOut` says so) it stays.
+    private func move(to device: RemoteDevice, _ model: SessionModel, _ onComputer: (RemoteDevice, ComposerModel.CarriedDraft?, Bool) -> Void) {
+        let typing = composerFocused, empty = model.composer.isEmpty
+        let carried = model.composer.carryOut(model: nil)
+        guard empty || carried != nil else { return }
+        onComputer(device, carried, typing)
     }
 
     /// Starter prompts; a tap fills the input, to send as is or to change first.
@@ -1047,7 +1048,7 @@ struct BottomFollow: ViewModifier {
         }
     }
 
-    fileprivate static let threshold: CGFloat = 25
+    static let threshold: CGFloat = 25
 
     private struct Metrics: Equatable {
         var contentHeight: CGFloat
@@ -1092,7 +1093,7 @@ struct TimelineScroll: Equatable {
 
 /// Before iOS 18 there is no onScrollGeometryChange. Track the foot instead: otherwise
 /// reading the replies of an older group round looks like a new reply at the bottom.
-private struct LegacyBottomFollow: ViewModifier {
+struct LegacyBottomFollow: ViewModifier {
     @Binding var atBottom: Bool
 
     func body(content: Content) -> some View {
@@ -1104,97 +1105,6 @@ private struct LegacyBottomFollow: ViewModifier {
                 return proxy.size.height - visible.maxY <= BottomFollow.threshold
             } action: { atBottom = $0 }
         }
-    }
-}
-
-/// A page opens with the latest part of its timeline (#385). Only the list observes the
-/// boundary. Kept here so a jump in the parent can reveal its destination before scrolling.
-@MainActor @Observable
-private final class TimelineViewport {
-    var window = TimelineWindow()
-    /// The rows drawn are shorter than the page: there is nothing to scroll, so no place to keep,
-    /// and the trigger at the top is in view without the reader going up to it.
-    @ObservationIgnored var short = false
-    /// When the conversation's rows were first drawn here.
-    @ObservationIgnored private var openedAt: CFTimeInterval = 0
-    /// The scroll view the timeline is in (`ScrollViewFinder`), to keep the reader's place.
-    @ObservationIgnored fileprivate weak var scrollView: UIScrollView?
-    @ObservationIgnored private var sizeWatch: NSKeyValueObservation?
-    /// Only on Duo. Frames are relative to the content, so scrolling does not rewrite them.
-    /// Take the row under the center when scrolling stops, or at the fold if still moving.
-    @ObservationIgnored var frames: [String: CGRect] = [:]
-    @ObservationIgnored var restoring: TimelineWindow.Place?
-    @ObservationIgnored var rested: TimelineWindow.Place?
-
-    var readingPlace: TimelineWindow.Place? {
-        guard let scroll = scrollView, !atEnd else { return nil }
-        let center = scroll.bounds.inset(by: scroll.adjustedContentInset).midY
-        return TimelineWindow.Place(window: window, frames: frames, center: center)
-    }
-
-    func restorePlace() {
-        guard let place = restoring ?? rested else { return }
-        defer { restoring = nil }
-        guard let scroll = scrollView, let frame = frames[place.row],
-              !scroll.isTracking, !scroll.isDecelerating else { return }
-        rested = place
-        if restoring != nil { openedAt = CACurrentMediaTime() }
-        let inset = scroll.adjustedContentInset
-        let delta = place.center(in: frame) - scroll.bounds.inset(by: inset).midY
-        let end = scroll.contentSize.height + inset.bottom - scroll.bounds.height
-        scroll.contentOffset.y = max(-inset.top, min(end, scroll.contentOffset.y + delta))
-    }
-
-    /// The scroll view is at the end of the timeline, as `BottomFollow` counts it.
-    var atEnd: Bool {
-        guard let scroll = scrollView else { return false }
-        let distance = scroll.contentSize.height + scroll.adjustedContentInset.bottom - (scroll.contentOffset.y + scroll.bounds.height)
-        return distance <= BottomFollow.threshold
-    }
-
-    /// Rows drawn above the reader leave what is on screen where it is: as they grow the timeline,
-    /// the scroll view moves on by as much. Done in UIKit as the new height is set, before the
-    /// frame is drawn, and whether a finger is on the timeline or not: scrolling to the row
-    /// afterwards (`TimelineScroll.keep`) came a frame late and did not hold while the reader was
-    /// dragging, and the page showed the new rows' top. Moved by the growth, not to a place: a
-    /// fling going on goes on. Once: the watch is ended at the first growth, not left to run on
-    /// and hold the place against the reader's own scrolling (it was, for a second, through
-    /// every layout, and a fling stopped dead at each part).
-    func addAbove(_ change: () -> Void) {
-        guard !short, let scroll = scrollView else { return change() }
-        endWatch()
-        let height = scroll.contentSize.height
-        let watch = scroll.observe(\.contentSize, options: [.new]) { [weak self] scroll, _ in
-            MainActor.assumeIsolated {
-                let grown = scroll.contentSize.height - height
-                guard grown > 0 else { return }
-                self?.endWatch()
-                scroll.contentOffset.y += grown
-            }
-        }
-        sizeWatch = watch
-        change()
-        Task { @MainActor [weak self, weak watch] in
-            // Nothing grew (the part was already drawn): no later change is taken for it.
-            try? await Task.sleep(for: .seconds(1))
-            if let self, let watch, self.sizeWatch === watch { self.endWatch() }
-        }
-    }
-
-    private func endWatch() {
-        sizeWatch?.invalidate()
-        sizeWatch = nil
-    }
-
-    /// The timeline has been on screen long enough for its first layout to have settled at the end.
-    var settled: Bool { restoring == nil && window.session != nil && CACurrentMediaTime() - openedAt > 0.6 }
-
-    func hold(_ index: Int, in ids: [String], session: String) {
-        if window.session != session {
-            endWatch()
-            openedAt = CACurrentMediaTime()
-        }
-        window.hold(index, in: ids, session: session)
     }
 }
 
@@ -1413,45 +1323,6 @@ extension SessionModel {
     }
 }
 
-/// Its views in a row at their natural width when that fits, else one above the other, centred.
-private struct RowOrColumn: Layout {
-    let spacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let sizes = measure(subviews, width: proposal.width)
-        let gaps = spacing * CGFloat(max(0, sizes.items.count - 1))
-        if sizes.row {
-            return CGSize(width: sizes.items.map(\.width).reduce(0, +) + gaps, height: sizes.items.map(\.height).max() ?? 0)
-        }
-        return CGSize(width: sizes.items.map(\.width).max() ?? 0, height: sizes.items.map(\.height).reduce(0, +) + gaps)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let sizes = measure(subviews, width: bounds.width)
-        for index in subviews.indices where !sizes.indices.contains(index) {
-            subviews[index].place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: .zero)
-        }
-        var x = bounds.minX, y = bounds.minY
-        for (index, size) in zip(sizes.indices, sizes.items) {
-            let origin = sizes.row
-                ? CGPoint(x: x, y: bounds.midY - size.height / 2)
-                : CGPoint(x: bounds.midX - size.width / 2, y: y)
-            subviews[index].place(at: origin, proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            y += size.height + spacing
-        }
-    }
-
-    /// Views with nothing to show (a chip with no options yet) take no space and no gap.
-    private func measure(_ subviews: Subviews, width: CGFloat?) -> (row: Bool, indices: [Int], items: [CGSize]) {
-        let natural = subviews.map { $0.sizeThatFits(.unspecified) }
-        let indices = natural.indices.filter { natural[$0].width > 0 }
-        let rowWidth = indices.map { natural[$0].width }.reduce(0, +) + spacing * CGFloat(max(0, indices.count - 1))
-        if rowWidth <= (width ?? .infinity) { return (true, indices, indices.map { natural[$0] }) }
-        return (false, indices, indices.map { subviews[$0].sizeThatFits(ProposedViewSize(width: width, height: nil)) })
-    }
-}
-
 /// Where a link in the conversation opens: the browser of the session it belongs to, found when
 /// the link is tapped (`BrowserOwnership`). In a modifier of its own, as it reads the app.
 private struct BrowserLinkScope: ViewModifier {
@@ -1544,6 +1415,7 @@ private struct TimelineList: View {
     @Environment(\.botTimeline) private var bot
     @Environment(\.duoPages) private var duoPages
     @Environment(\.botComposer) private var botChat
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         // A Bot's chat leaves out the turns that answered another Bot (ds-bot draws none of them).
@@ -1555,8 +1427,9 @@ private struct TimelineList: View {
         let ids = rows.map(\.id)
         let reading = duoPages == nil ? nil : viewport
         let room = bot?.room == true
-        let weight = { (index: Int) in Self.weight(rows[index].item, room: room) }
-        let start = viewport.window.start(in: ids, session: model.sessionId, weight: weight)
+        let size = { (index: Int) in Self.size(rows[index].item, bot: bot) }
+        let start = viewport.window.start(in: ids, session: model.sessionId, size: size)
+        let drawn = ids.indices.contains(start.row) ? [ids[start.row], "\(start.skip)"] : []
         let lastAssistant = items.last { if case .assistant = $0 { true } else { false } }?.id
         // The turn being worked on: the streamed attempt joins it, under one step line (as the web does).
         // A turn that has ended is not it: right after a send the session already runs while the new
@@ -1567,26 +1440,26 @@ private struct TimelineList: View {
         // Not lazy: a lazy stack estimates the heights of rows it has not laid out, and when a long
         // timeline grows the estimate leaves the bottom-anchored viewport past the real end (a blank page
         // after sending). The snapshot holds only the recent history and rows skip unchanged redraws.
-        VStack(alignment: .leading, spacing: TimelineWindow.rowSpacing) {
-            if start > 0 {
-                LoadOlderTrigger(model: model, viewport: viewport, drawn: ids[start]) {
+        VStack(alignment: .leading, spacing: ReadingType.at(dynamicTypeSize).rowSpacing) {
+            if !start.isTop {
+                LoadOlderTrigger(session: model.sessionId, oldest: model.items.first?.id, viewport: viewport, drawn: drawn) {
                     // Read group replies before inserting their rows so they do not grow later
                     // above the reader. A jump or a change of session can supersede this read.
-                    let above = TimelineWindow.back(from: start, weight: weight)
-                    await prepare(rows[above..<start])
-                    guard !Task.isCancelled, viewport.window.session == model.sessionId,
-                          viewport.window.first == ids[start] else { return }
+                    let above = TimelineWindow.back(from: start, size: size)
+                    await prepare(rows[above.row..<start.row])
+                    guard !Task.isCancelled, viewport.window.isAt(start, in: ids, session: model.sessionId) else { return }
                     viewport.addAbove { viewport.hold(above, in: ids, session: model.sessionId) }
                 }
             } else if model.hasMoreHistory {
-                LoadOlderTrigger(model: model, viewport: viewport, drawn: ids.first) {
+                LoadOlderTrigger(session: model.sessionId, oldest: model.items.first?.id, viewport: viewport, drawn: drawn) {
                     await model.loadOlder()
                 }
             }
             // A Bot's chat moves to a fresh part when it grows long; the earlier parts come from ds-bot.
-            if start == 0, !model.hasMoreHistory, model.loaded, let from = bot?.earlierFrom { BotEarlierParts(sessionId: from) }
-            ForEach(rows[start...]) { row in
+            if start.isTop, !model.hasMoreHistory, model.loaded, let from = bot?.earlierFrom { BotEarlierParts(sessionId: from) }
+            ForEach(rows[start.row...]) { row in
                 let item = row.item
+                let skip = row.index == start.row ? start.skip : 0
                 Group {
                     if bot?.room == true, case .assistant(_, let blocks, _, _) = item, let relay = RoomRelay(blocks: blocks) {
                         // A group round: its members' replies, under their names.
@@ -1597,7 +1470,7 @@ private struct TimelineList: View {
                     } else if refusedInRoom.contains(item.id) {
                         ModeratedNotice().id(row.id)
                     } else if item.id == activeTurn, case .assistant(let turn, let blocks, let started, _) = item {
-                        ActiveTurn(model: model, turn: turn, blocks: blocks, startedAt: started)
+                        ActiveTurn(model: model, turn: turn, blocks: blocks, startedAt: started, skip: skip)
                     } else {
                         let isLast = item.id == lastAssistant
                         TimelineRow(
@@ -1607,7 +1480,7 @@ private struct TimelineList: View {
                             inProgress: false,
                             prompt: isLast ? Self.prompt(before: row.index, in: items) : nil,
                             info: Self.turn(of: item).flatMap { model.turnInfo[$0] },
-                            arrives: arrives(item)
+                            arrives: arrives(item), skip: skip
                         )
                         .equatable()
                         .id(row.id)
@@ -1646,7 +1519,7 @@ private struct TimelineList: View {
         .background(ScrollViewFinder(viewport: viewport))
         // Where it opened stays drawn as rows come in under it: drawn from the latest part on,
         // the rows at the top would go as others came in at the foot.
-        .onChange(of: model.loaded && !rows.isEmpty ? [model.sessionId, ids[start]] : nil, initial: true) { _, drawn in
+        .onChange(of: model.loaded && !rows.isEmpty ? [model.sessionId] + drawn : nil, initial: true) { _, drawn in
             guard drawn != nil else { return }
             viewport.hold(start, in: ids, session: model.sessionId)
             // A wider layout can bring the trigger within reach. SwiftUI can reapply
@@ -1664,16 +1537,20 @@ private struct TimelineList: View {
         } action: { fill in
             viewport.short = fill.room > 0 && fill.height < fill.room
             // Group rounds start short. Let the trigger above read their replies before adding rows.
-            guard viewport.short, start > 0, !room else { return }
-            viewport.hold(TimelineWindow.back(from: start, weight: weight), in: ids, session: model.sessionId)
+            guard viewport.short, !start.isTop, !room else { return }
+            viewport.hold(TimelineWindow.back(from: start, size: size), in: ids, session: model.sessionId)
         }
     }
 
-    /// How much of the timeline's first part a row is (`TimelineWindow.part`): a group's round
-    /// holds a reply from each member; read or not yet, it is counted as a usual round.
-    private static func weight(_ item: TimelineItem, room: Bool) -> Int {
-        if room, case .assistant(_, let blocks, _, _) = item, RoomRelay(blocks: blocks) != nil { return 4 }
-        return 1
+    /// How much of a part (`TimelineWindow.part`) a row is: a group's round holds a reply from each
+    /// member; read or not yet, it is counted as a usual round. A turn counts for its parts.
+    static func size(_ item: TimelineItem, bot: BotTimeline?) -> TimelineWindow.Size {
+        guard case .assistant(_, let blocks, _, _) = item else { return .init() }
+        if bot?.room == true { return .init(weight: RoomRelay(blocks: blocks) != nil ? 4 : 1) }
+        var size = AssistantTurnView.size(blocks)
+        // A Bot's reply comes whole.
+        size.cuts = bot == nil
+        return size
     }
 
     /// Reads the replies of the group's rounds among `rows` that are not read yet.
@@ -1716,11 +1593,6 @@ private struct TimelineList: View {
                 content
             }
         }
-    }
-
-    private struct TimelineFill: Equatable {
-        var height: CGFloat
-        var room: CGFloat
     }
 
     private struct Row: Identifiable {
@@ -1772,11 +1644,12 @@ private struct ActiveTurn: View {
     let turn: Int
     let blocks: [AssistantBlock]
     let startedAt: Date?
+    let skip: Int
     @Environment(\.botComposer) private var botChat
 
     var body: some View {
         let live = shownLive(model.live, botChat: botChat)
-        AssistantTurnView(blocks: blocks + live, turn: turn, inProgress: true, liveCount: live.count, startedAt: startedAt, endedAt: nil, info: model.turnInfo[turn])
+        AssistantTurnView(blocks: blocks + live, turn: turn, inProgress: true, liveCount: live.count, startedAt: startedAt, endedAt: nil, info: model.turnInfo[turn], skip: skip)
     }
 }
 
@@ -1812,10 +1685,11 @@ private struct TimelineRow: View, Equatable {
     let prompt: String?
     let info: TurnInfo?
     var arrives = false
+    var skip = 0
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.item == rhs.item && lhs.model === rhs.model && lhs.isLast == rhs.isLast && lhs.inProgress == rhs.inProgress
-            && lhs.prompt == rhs.prompt && lhs.info == rhs.info && lhs.arrives == rhs.arrives
+            && lhs.prompt == rhs.prompt && lhs.info == rhs.info && lhs.arrives == rhs.arrives && lhs.skip == rhs.skip
     }
 
     var body: some View {
@@ -1823,7 +1697,7 @@ private struct TimelineRow: View, Equatable {
         case .user(_, let text, let attachments, let requestId):
             UserBubble(text: text, attachments: attachments, model: model, via: IMPlatform.via(requestId), arrives: arrives, pickId: item.id)
         case .assistant(let turn, let blocks, let started, let ended):
-            AssistantTurnView(blocks: blocks, turn: turn, inProgress: inProgress, startedAt: started, endedAt: ended, regeneratePrompt: inProgress ? nil : prompt, info: info)
+            AssistantTurnView(blocks: blocks, turn: turn, inProgress: inProgress, startedAt: started, endedAt: ended, regeneratePrompt: inProgress ? nil : prompt, info: info, skip: skip)
         case .notice(let seq, let text, let isError):
             VStack(spacing: 10) {
                 Label(text, systemImage: isError ? "exclamationmark.triangle" : "info.circle")
@@ -1910,82 +1784,6 @@ private struct TurnJumpSheet: View {
     }
 }
 
-/// Older messages arrive by themselves as the top of the timeline comes near (C-11), a spinner
-/// meanwhile: the rows loaded but not drawn yet (`TimelineWindow`), then the session's older
-/// pages. Within two screens above the visible part: drawn there, they are in place before the reader
-/// gets to them. Not `onAppear`: this stack is not lazy, so that fires on the first layout
-/// wherever the reader is, and every page loaded would load the next.
-private struct LoadOlderTrigger: View {
-    let model: SessionModel
-    let viewport: TimelineViewport
-    /// The first row drawn, under this.
-    let drawn: String?
-    let load: () async -> Void
-    @Environment(\.timelineScroll) private var scroll
-    @State private var near = false
-
-    var body: some View {
-        ProgressView()
-            .controlSize(.small)
-            .frame(maxWidth: .infinity, minHeight: 36)
-            // Two screens ahead: a fling covers one before the part above is drawn, and would stop at
-            // the top of the rows drawn.
-            .onGeometryChange(for: Bool.self) { proxy in
-                proxy.frame(in: .global).maxY > scroll.top - 2 * (proxy.bounds(of: .scrollView)?.height ?? 0)
-            } action: { near = $0 }
-            // Again for each part and page: one that leaves the top near needs the next.
-            .task(id: near ? [model.sessionId, drawn, model.items.first?.id] : nil) {
-                guard near else { return }
-                // A moment first, for where this is now: the part just drawn above has moved it up,
-                // and `near` is still what it was before (drawn at once, every part was drawn in
-                // turn as a group opened). Longer while the page opens: the first layout has this
-                // near until the bottom anchor takes hold. Not that long later: a fling would reach
-                // the top of the rows drawn before the next part.
-                try? await Task.sleep(for: .milliseconds(viewport.settled ? 80 : 300))
-                guard !Task.isCancelled, near else { return }
-                await load()
-            }
-            .accessibilityLabel("正在加载更早的消息")
-    }
-}
-
-/// Finds the scroll view a timeline is in, for `TimelineViewport.addAbove`.
-private struct ScrollViewFinder: UIViewRepresentable {
-    let viewport: TimelineViewport
-
-    func makeUIView(context: Context) -> Finder {
-        let view = Finder()
-        view.isUserInteractionEnabled = false
-        view.target = viewport
-        return view
-    }
-
-    func updateUIView(_ view: Finder, context: Context) {
-        view.target = viewport
-        view.find()
-    }
-
-    final class Finder: UIView {
-        weak var target: TimelineViewport?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            find()
-        }
-
-        func find() {
-            var view = superview
-            while let current = view {
-                if let scroll = current as? UIScrollView {
-                    target?.scrollView = scroll
-                    return
-                }
-                view = current.superview
-            }
-        }
-    }
-}
-
 /// C-46. The official hint tells the user to send 「继续」; on a phone that is one button.
 private struct MaxTokensNotice: View {
     let model: SessionModel
@@ -2046,7 +1844,7 @@ private struct UserBubble: View {
                     if let masked, !revealed {
                         Text(masked).monospaced().lineLimit(open ? nil : Self.foldedLines)
                     } else {
-                        QuotedText(text: text, lineLimit: open ? nil : Self.foldedLines, pick: pickId.map { .init(id: $0) })
+                        QuotedText(text: text, lineLimit: open ? nil : Self.foldedLines, pickId: pickId)
                     }
                 }
                 .environment(\.selectionGroup, group)
@@ -2057,11 +1855,7 @@ private struct UserBubble: View {
                         .hidden()
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
                 }
-                .font(.body)
-                .lineSpacing(3)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .userBubble()
+                .bubbleText()
                 .contextMenu {
                     // Picking from it in place, the long press is the text's.
                     if !picking {
@@ -2110,10 +1904,11 @@ private struct UserBubble: View {
     }
 }
 
-/// One assistant turn. Its work (reasoning and tool calls) sits under one grey line
-/// above the answer: what it is doing while it runs (open), and once done its title
-/// with 「已完成，用时…」 (folded, unless it failed, was stopped or was steered: C-32). A Bot's
-/// finished reply has no such line, and what a Bot said is never folded into it.
+/// One assistant turn. What the agent said stays out, in order; the steps between (reasoning and
+/// tool calls) are groups under a grey line each (`TurnPart`): open while the turn runs, folded once
+/// it is done, unless it failed, was stopped or was steered (C-32). The last group's line says what
+/// the turn is doing, then 「已完成，用时…」. A Bot's chat has its own way: all its work under one line,
+/// none over a finished reply, and what a Bot said never folded into it.
 /// A finished turn adds its plan and file cards; its actions are a long press away (`TurnMenu`).
 struct AssistantTurnView: View {
     let blocks: [AssistantBlock]
@@ -2129,8 +1924,15 @@ struct AssistantTurnView: View {
     /// The message its text is picked from in place as (`InlineSelection`), where it has no turn
     /// number (a remote conversation's); by default its turn.
     var pickGroup: String?
+    /// The page has no running line of its own at its foot (「深度求索中…」), so one shows under what the
+    /// agent said while more may come.
+    var showsWaiting = false
+    /// How many of its first parts are not drawn yet (`TimelineWindow`); none in a Bot's chat.
+    var skip = 0
     /// nil until the reader taps the line; then their choice holds for this turn.
     @State private var choice: Bool?
+    /// The same for each group of steps, by its first step.
+    @State private var choices: [String: Bool] = [:]
     @State private var landed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.conversationActions) private var actions
@@ -2140,6 +1942,7 @@ struct AssistantTurnView: View {
     /// A Bot's own chat: the Bot's mark at the tail is the one loading indicator.
     @Environment(\.botComposer) private var botChat
     @Environment(\.fileLinkScope) private var linkScope
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var stayOpen: Bool {
         inProgress || info?.steered == true || ["aborted", "interrupted", "error"].contains(info?.closedKind ?? "")
@@ -2175,107 +1978,128 @@ struct AssistantTurnView: View {
         // their own like the pictures, or in order with a Bot's words. None in a group chat.
         let cardsInline = !botReply && !quiet && showWork
         let cardsApart = bot?.room != true && !cardsInline && !quiet
+        let type = ReadingType.at(dynamicTypeSize)
+        // Cards one after another stay close; the reply's words stand clear of the cards on either side.
+        let fromCards = max(0, type.size.rounded() - Self.cardSpacing)
+        let picturesOut = !botReply && !quiet && !showWork && !madePictures.isEmpty
+        let cardsOver = picturesOut || (cardsApart && !botWords && !deviceCalls.isEmpty)
+        let plans = finished ? self.plans : []
+        let changes = finished ? FileChange.collect(blocks) : []
+        let files = finished ? info?.deliverables ?? [] : []
+        let cardsUnder = !plans.isEmpty || !files.isEmpty || !changes.isEmpty
+        // The first words of the reply: later ones stand a paragraph from them, as within one block.
+        let firstWords = blocks.indices.first { (botWords || $0 >= finalStart) && Self.isText(blocks[$0]) }
         if tailShown {
-            VStack(alignment: .leading, spacing: 8) {
-                if botReply {
-                    // With 「显示思考过程」 on, its reasoning shows on its own, as ds-bot's thinking row does.
-                    if let bot, bot.showsThinking {
-                        let reasoning = Array(blocks.prefix(finalStart).filter { if case .reasoning = $0 { true } else { false } })
-                        if !reasoning.isEmpty {
+            VStack(alignment: .leading, spacing: Self.cardSpacing) {
+                if bot == nil {
+                    parts(finished: finished, cardsUnder: cardsUnder, type: type)
+                } else {
+                    if botReply {
+                        // With 「显示思考过程」 on, its reasoning shows on its own, as ds-bot's thinking row does.
+                        if let bot, bot.showsThinking {
+                            let reasoning = Array(blocks.prefix(finalStart).filter { if case .reasoning = $0 { true } else { false } })
+                            if !reasoning.isEmpty {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    ForEach(reasoning, id: \.id) { block in BlockView(block: block, live: false).equatable() }
+                                    if let turn, finished { BotThinkingTime(turn: turn) }
+                                }
+                            }
+                        }
+                    }
+                    // While working the step line always shows (the one loading indicator of the turn);
+                    // a streamed answer with no work before it needs none.
+                    if !botReply, !quiet, finalStart > 0 || (inProgress && !ownChat && (blocks.isEmpty || liveCount == 0)) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) { choice = !showWork }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if inProgress && !ownChat { ProgressView().controlSize(.mini) }
+                                Text(summaryLine).lineLimit(1).truncationMode(.middle)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Palette.faint)
+                                    .rotationEffect(.degrees(showWork ? 90 : 0))
+                            }
+                            .font(.subheadline)
+                            .foregroundStyle(Palette.secondary)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        // The room a finger needs over the line is empty already: it counts in the space between rows.
+                        .padding(.top, -10)
+                        .accessibilityHint(showWork ? "收起步骤" : "展开步骤")
+                        if showWork, finalStart > 0 {
                             VStack(alignment: .leading, spacing: 0) {
-                                ForEach(reasoning, id: \.id) { block in BlockView(block: block, live: false).equatable() }
-                                if let turn, finished { BotThinkingTime(turn: turn) }
+                                ForEach(Array(blocks.prefix(finalStart).enumerated()), id: \.element.id) { index, block in
+                                    if bot?.hides(block) != true, !(botWords && Self.isText(block)) {
+                                        BlockView(block: block, live: isLive(index), deviceCards: bot?.room != true).equatable()
+                                    }
+                                }
+                                if let bot, bot.showsThinking, let turn, finished { BotThinkingTime(turn: turn) }
                             }
+                            .padding(.leading, 12)
+                            .overlay(alignment: .leading) { Rectangle().fill(Palette.stroke).frame(width: 2) }
                         }
                     }
-                }
-                // While working the step line always shows (the one loading indicator of the turn);
-                // a streamed answer with no work before it needs none.
-                if !botReply, !quiet, finalStart > 0 || (inProgress && !ownChat && (blocks.isEmpty || liveCount == 0)) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) { choice = !showWork }
-                    } label: {
-                        HStack(spacing: 6) {
-                            if inProgress && !ownChat { ProgressView().controlSize(.mini) }
-                            Text(summaryLine).lineLimit(1).truncationMode(.middle)
-                            Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Palette.faint)
-                                .rotationEffect(.degrees(showWork ? 90 : 0))
-                        }
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.secondary)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                    // Pictures the turn made are what it was for: they stay out when its work folds away.
+                    if picturesOut {
+                        ForEach(madePictures, id: \.id) { call in ImageGenCard(call: call, live: false) }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(showWork ? "收起步骤" : "展开步骤")
-                    if showWork, finalStart > 0 {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(blocks.prefix(finalStart).enumerated()), id: \.element.id) { index, block in
-                                if bot?.hides(block) != true, !(botWords && Self.isText(block)) {
-                                    BlockView(block: block, live: isLive(index), deviceCards: bot?.room != true).equatable()
+                    if cardsApart, !botWords {
+                        ForEach(deviceCalls, id: \.id) { call in DeviceCards(call: call) }
+                    }
+                    // In a Bot's chat: what it did while working, above its words; a card it ended on, below them.
+                    if bot != nil && !quiet && !botWords { BotTurnEvents(blocks: Array(blocks.prefix(finalStart))) }
+                    if tailShown {
+                        VStack(alignment: .leading, spacing: type.size.rounded()) {
+                            if botWords {
+                                // Its words before the last ones, each step's followed by what it did, and the
+                                // pictures a finished reply made where it made them. They arrive with the rest.
+                                let pictures: Set<String> = botReply ? Set(madePictures.map(\.id)) : []
+                                ForEach(Array(blocks.prefix(finalStart).enumerated()), id: \.element.id) { index, block in
+                                    switch block {
+                                    case .text:
+                                        BlockView(block: block, live: false).equatable()
+                                            .padding(.top, index == firstWords ? 0 : type.lineSpacing)
+                                    case .tool(let call) where pictures.contains(call.id): ImageGenCard(call: call, live: false)
+                                    case .tool(let call):
+                                        BotTurnEvents(blocks: [block])
+                                        if cardsApart, !call.device.isEmpty { DeviceCards(call: call) }
+                                    default: EmptyView()
+                                    }
                                 }
                             }
-                            if let bot, bot.showsThinking, let turn, finished { BotThinkingTime(turn: turn) }
-                        }
-                        .padding(.leading, 12)
-                        .overlay(alignment: .leading) { Rectangle().fill(Palette.stroke).frame(width: 2) }
-                    }
-                }
-                // Pictures the turn made are what it was for: they stay out when its work folds away.
-                if !botReply, !quiet, !showWork {
-                    ForEach(madePictures, id: \.id) { call in ImageGenCard(call: call, live: false) }
-                }
-                if cardsApart, !botWords {
-                    ForEach(deviceCalls, id: \.id) { call in DeviceCards(call: call) }
-                }
-                // In a Bot's chat: what it did while working, above its words; a card it ended on, below them.
-                if bot != nil && !quiet && !botWords { BotTurnEvents(blocks: Array(blocks.prefix(finalStart))) }
-                if tailShown {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if botWords {
-                            // Its words before the last ones, each step's followed by what it did, and the
-                            // pictures a finished reply made where it made them. They arrive with the rest.
-                            let pictures: Set<String> = botReply ? Set(madePictures.map(\.id)) : []
-                            ForEach(Array(blocks.prefix(finalStart)), id: \.id) { block in
-                                switch block {
-                                case .text: BlockView(block: block, live: false).equatable()
-                                case .tool(let call) where pictures.contains(call.id): ImageGenCard(call: call, live: false)
-                                case .tool(let call):
-                                    BotTurnEvents(blocks: [block])
-                                    if cardsApart, !call.device.isEmpty { DeviceCards(call: call) }
-                                default: EmptyView()
+                            ForEach(Array(blocks.enumerated().dropFirst(finalStart)), id: \.element.id) { index, block in
+                                if case .tool(let call) = block {
+                                    if VoiceMessageBubble.handles(call) { VoiceMessageBubble(call: call, live: isLive(index)) }
+                                    if AgentHandoffCard.handles(call) { AgentHandoffCard(call: call) }
+                                } else {
+                                    BlockView(block: block, live: isLive(index), closing: finished).equatable()
+                                        .environment(\.fileMentions, finished ? mentions : [:])
+                                        .padding(.top, index == firstWords || !Self.isText(block) ? 0 : type.lineSpacing)
                                 }
                             }
+                            if bot != nil { BotTurnEvents(blocks: Array(blocks.dropFirst(finalStart))) }
                         }
-                        ForEach(Array(blocks.enumerated().dropFirst(finalStart)), id: \.element.id) { index, block in
-                            if case .tool(let call) = block {
-                                if VoiceMessageBubble.handles(call) { VoiceMessageBubble(call: call, live: isLive(index)) }
-                                if AgentHandoffCard.handles(call) { AgentHandoffCard(call: call) }
-                            } else {
-                                BlockView(block: block, live: isLive(index), closing: finished).equatable()
-                                    .environment(\.fileMentions, finished ? mentions : [:])
-                            }
+                        .padding(.top, cardsOver ? fromCards : 0)
+                        .padding(.bottom, cardsUnder ? fromCards : 0)
+                        .opacity(arrives && !landed ? 0 : 1)
+                        .blur(radius: arrives && !landed && !reduceMotion ? 6 : 0)
+                        .offset(y: arrives && !landed && !reduceMotion ? 14 : 0)
+                        .task(id: arrives) {
+                            guard arrives, !landed else { return }
+                            // As the user's own bubble does: after the pass that laid the row out, and with
+                            // what the turn's end brings held back until the reply is in place.
+                            app.replyArrives()
+                            await Task.yield()
+                            withAnimation(.smooth(duration: 0.3)) { landed = true }
                         }
-                        if bot != nil { BotTurnEvents(blocks: Array(blocks.dropFirst(finalStart))) }
-                    }
-                    .opacity(arrives && !landed ? 0 : 1)
-                    .blur(radius: arrives && !landed && !reduceMotion ? 6 : 0)
-                    .offset(y: arrives && !landed && !reduceMotion ? 14 : 0)
-                    .task(id: arrives) {
-                        guard arrives, !landed else { return }
-                        // As the user's own bubble does: after the pass that laid the row out, and with
-                        // what the turn's end brings held back until the reply is in place.
-                        app.replyArrives()
-                        await Task.yield()
-                        withAnimation(.smooth(duration: 0.3)) { landed = true }
                     }
                 }
                 if finished {
                     ForEach(plans, id: \.plan) { plan in PlanCard(title: plan.title, plan: plan.plan) }
-                    if let files = info?.deliverables, !files.isEmpty { DeliverableCards(files: files) }
-                    let changes = FileChange.collect(blocks)
+                    if !files.isEmpty { DeliverableCards(files: files) }
                     if !changes.isEmpty { ChangeCapsule(changes: changes, open: actions.openChanges) }
                     if let turn, let session = bot?.sessionId ?? linkScope?.sessionId {
                         PhoneRecordingCards(session: session, turn: turn)
@@ -2288,6 +2112,82 @@ struct AssistantTurnView: View {
             .environment(\.selectionGroup, finished ? pickGroup ?? turn.map { "turn-\($0)" } : nil)
             .modifier(DeviceCardsOfTurn(calls: deviceCalls))
         }
+    }
+
+    // MARK: A session's turn, part by part
+
+    private func parts(finished: Bool, cardsUnder: Bool, type: ReadingType) -> some View {
+        let parts = TurnPart.split(blocks.map(Self.role))
+        let lastSteps = parts.lastIndex { if case .steps = $0 { true } else { false } }
+        let answer = finalAnswerStart
+        let made = Set(madePictures.map(\.id))
+        let waiting = inProgress && (parts.isEmpty || (showsWaiting && lastSteps != parts.count - 1))
+        return VStack(alignment: .leading, spacing: Self.cardSpacing) {
+            ForEach(Array(parts.enumerated().dropFirst(TurnPart.start(parts: parts.count, skip: skip))), id: \.element.first) { index, part in
+                switch part {
+                case .said(let place):
+                    // Its last words link the files they name (C-24); a paragraph apart from words right above.
+                    let above: TurnPart? = index > 0 ? parts[index - 1] : nil
+                    said(blocks[place], live: isLive(place), closing: finished && place >= answer)
+                        .padding(.top, Self.gap(above, blocks[place], type: type))
+                case .steps(let places):
+                    let running = inProgress && index == parts.count - 1
+                    StepsView(
+                        steps: places.map { (block: blocks[$0], live: isLive($0)) },
+                        line: TurnPart.hasLine(steps: places.count, last: index == lastSteps)
+                            ? line(of: places, running: running, last: index == lastSteps) : nil,
+                        running: running, first: index == 0, made: made,
+                        clear: index < parts.count - 1 ? max(0, type.size.rounded() - Self.cardSpacing) : 0,
+                        open: choices[blocks[places[0]].id] ?? stayOpen
+                    ) { choices[blocks[places[0]].id] = $0 }
+                }
+            }
+            if waiting {
+                StepLine(text: StepKind.thinking.running, running: true, open: nil).padding(.top, parts.isEmpty ? -10 : 0)
+            } else if parts.isEmpty, ["aborted", "interrupted"].contains(info?.closedKind ?? ""), let closedLabel {
+                // Stopped before it said or did anything.
+                StepLine(text: closedLabel, running: false, open: nil).padding(.top, -10)
+            }
+        }
+        .padding(.bottom, cardsUnder ? max(0, type.size.rounded() - Self.cardSpacing) : 0)
+    }
+
+    @ViewBuilder
+    private func said(_ block: AssistantBlock, live: Bool, closing: Bool) -> some View {
+        if case .tool(let call) = block {
+            if VoiceMessageBubble.handles(call) { VoiceMessageBubble(call: call, live: live) }
+            if AgentHandoffCard.handles(call) { AgentHandoffCard(call: call) }
+        } else {
+            BlockView(block: block, live: live, closing: closing).equatable()
+                .environment(\.fileMentions, closing ? mentions : [:])
+        }
+    }
+
+    /// What the line over a group says: what is going on in it, or what it did and, on the turn's
+    /// last one, how the turn ended.
+    private func line(of places: [Int], running: Bool, last: Bool) -> String {
+        if running { return summaryLine }
+        let calls = places.compactMap { if case .tool(let call) = blocks[$0] { call } else { nil } }
+        return [StepKind.title(calls: calls), last && !inProgress ? closedLabel : nil].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// What a turn costs to draw (`TimelineWindow`), and that it can be drawn from inside it.
+    static func size(_ blocks: [AssistantBlock]) -> TimelineWindow.Size {
+        .init(weight: TurnPart.weight(parts: TurnPart.split(blocks.map(role)).count), cuts: true)
+    }
+
+    private static func role(_ block: AssistantBlock) -> TurnPart.Role {
+        switch block {
+        case .text(_, let text): text.contains { !$0.isWhitespace } ? .said : .blank
+        case .image: .said
+        default: isAnswer(block) ? .said : .step
+        }
+    }
+
+    /// Over something said, on top of what is between any two parts.
+    private static func gap(_ above: TurnPart?, _ block: AssistantBlock, type: ReadingType) -> CGFloat {
+        guard case .said? = above else { return 0 }
+        return max(0, type.size.rounded() - cardSpacing) + (isText(block) ? type.lineSpacing : 0)
     }
 
     /// The calls of the work that ran native commands with something to show.
@@ -2347,6 +2247,9 @@ struct AssistantTurnView: View {
         return index
     }
 
+    /// Between the turn's cards, and what else goes with its reply.
+    private static let cardSpacing: CGFloat = 8
+
     private static func isText(_ block: AssistantBlock) -> Bool {
         if case .text = block { true } else { false }
     }
@@ -2396,6 +2299,103 @@ struct AssistantTurnView: View {
     }
 }
 
+/// The grey line over the steps of a turn: what is going on or what was done, and the chevron that folds them.
+private struct StepLine: View {
+    let text: String
+    let running: Bool
+    /// nil: there is nothing under it.
+    let open: Bool?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if running { ProgressView().controlSize(.mini) }
+            Text(text).lineLimit(1).truncationMode(.middle)
+            if let open {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Palette.faint)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(Palette.secondary)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+}
+
+/// The steps between two things the agent said. Under their line they fold, and what they made (pictures,
+/// the cards of native commands) stays out; without one, a single step is its own row.
+private struct StepsView: View {
+    let steps: [(block: AssistantBlock, live: Bool)]
+    let line: String?
+    let running: Bool
+    /// At the top of the turn: the room a finger needs over the line counts in the space between rows.
+    let first: Bool
+    /// The image calls whose pictures show (`madePictures`).
+    let made: Set<String>
+    /// More room before what the agent says next, where a card is the last thing over it.
+    let clear: CGFloat
+    let open: Bool
+    let choose: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let line {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { choose(!open) }
+                } label: { StepLine(text: line, running: running, open: open) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(open ? "收起步骤" : "展开步骤")
+                if open {
+                    rows
+                        .padding(.leading, 12)
+                        .overlay(alignment: .leading) { Rectangle().fill(Palette.stroke).frame(width: 2) }
+                } else {
+                    outcomes
+                }
+            } else {
+                rows
+            }
+        }
+        .padding(.top, first ? -10 : 0)
+        .padding(.bottom, outcomeCalls.isEmpty || (line != nil && open) ? 0 : clear)
+    }
+
+    /// The calls whose cards stay out: the pictures they made, what native commands did.
+    private var outcomeCalls: [ToolCall] {
+        steps.compactMap { step in
+            if case .tool(let call) = step.block, made.contains(call.id) || !call.device.isEmpty { call } else { nil }
+        }
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(steps, id: \.block.id) { step in
+                BlockView(block: step.block, live: step.live, pictures: line != nil || shows(step.block)).equatable()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var outcomes: some View {
+        let calls = outcomeCalls
+        if !calls.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(calls, id: \.id) { call in
+                    if made.contains(call.id) { ImageGenCard(call: call, live: false) }
+                    if !call.device.isEmpty { DeviceCards(call: call) }
+                }
+            }
+        }
+    }
+
+    /// A try that made no picture, before one that did, needs no card of its own.
+    private func shows(_ block: AssistantBlock) -> Bool {
+        if case .tool(let call) = block { !call.finished || made.contains(call.id) } else { true }
+    }
+}
+
 /// 「深度求索中，用时 12秒 ···」 at the tail of a running turn (C-16).
 private struct RunningIndicator: View {
     let since: Date?
@@ -2440,6 +2440,8 @@ private struct BlockView: View, Equatable {
     var closing = false
     /// What native commands did shows under their call (`DeviceCards`); not in a group chat.
     var deviceCards = true
+    /// The pictures an image call made show under it.
+    var pictures = true
 
     var body: some View {
         switch block {
@@ -2448,7 +2450,7 @@ private struct BlockView: View, Equatable {
         case .text(let id, let text):
             MarkdownView(text: text, cached: !live, linksFiles: closing, selectable: false, pickId: id)
         case .tool(let call):
-            if ImageGenCard.handles(call) {
+            if pictures, ImageGenCard.handles(call) {
                 VStack(alignment: .leading, spacing: 4) {
                     ToolCallView(call: call, live: live)
                     ImageGenCard(call: call, live: live)
