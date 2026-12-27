@@ -1,6 +1,6 @@
 # 隐私政策 / Privacy Policy
 
-生效日期 / Effective: 2026-12-15
+生效日期 / Effective: 2026-12-26
 
 [中文](#中文) · [English](#english)
 
@@ -8,7 +8,7 @@
 
 Fish Pocket 是独立的开源社区项目，与深度求索（DeepSeek）不存在隶属、合作、授权或背书关系。
 
-**不登录 Fish Pocket 账号、也没有自己打开「使用统计」时，我们不收集你的数据。** 这时开发者收不到你的对话、文件、账号或使用情况。只有你选择登录 Fish Pocket 账号使用额度，打开使用统计，或者在插件市场举报插件时，才会把数据发给开发者运营的服务器，见下方「Fish Pocket 账号与额度」「使用统计」和「插件举报」。App 里没有广告、分析或第三方追踪 SDK，官方客户端的会话日志上传、消息评价、反馈和使用分析在这个版本里都已关闭。
+**不登录 Fish Pocket 账号、也没有自己打开「使用统计」时，我们不收集你的数据。** 这时开发者收不到你的对话、文件、账号或使用情况。只有你选择登录 Fish Pocket 账号（使用额度，或者在中国大陆版里使用 Bot），打开使用统计，或者在插件市场举报插件时，才会把数据发给开发者运营的服务器，见下方「Fish Pocket 账号与额度」「使用统计」和「插件举报」。App 里没有广告、分析或第三方追踪 SDK，官方客户端的会话日志上传、消息评价、反馈和使用分析在这个版本里都已关闭。
 
 ### 保存在你设备上的内容
 
@@ -26,6 +26,7 @@ Fish Pocket 是独立的开源社区项目，与深度求索（DeepSeek）不存
 
 - **模型服务商：** 你发送的消息、附件，以及智能体为回答你而读取的文件内容、命令输出和本机数据（你授权之后的日历、提醒事项、通讯录、健康、位置、照片和音乐资料库，以及机型电量这类设备状态），都会发给你选择的模型服务商（默认是 DeepSeek，也可以配置其他服务商）。使用 DeepSeek 官方服务时，请求还带有 App 在本机生成的匿名 ID 和会话 ID。通讯录里是别人的姓名、电话和邮箱，智能体查到的那几位同样会发给模型服务商。这些数据如何处理，由服务商的隐私政策决定。
 - **DeepSeek 账号：** 选择账号登录时，登录在 DeepSeek 的官方页面完成，App 读不到你的账号和密码，只保存授权令牌用于调用模型和查询余额。
+- **DeepSeek API Key：** 保存 DeepSeek API Key 时，App 会用它向 DeepSeek 查询一次余额，看这个 Key 能不能用来对话；只有接口地址是 DeepSeek 官方的才查。这个请求从这台设备直接发给 DeepSeek，不经过我们。
 - **插件：** 打开插件市场时，App 会访问你启用的索引源。默认不启用任何索引源；列为示例的两个第三方索引源（经 jsDelivr 访问的 dsh-market 和 `api.dshfind.com`）要你自己启用。插件图标从索引指定的地址加载。查看插件说明时会访问 npm 文件 CDN 或插件的代码仓库，安装插件时会访问 npm 仓库。这些请求不含你的对话或文件，但对方能看到你的 IP 地址。已安装的插件和智能体运行的命令可以按你的操作访问网络。
 - **火山引擎（语音）：** 用你自己的火山引擎 API Key 使用按住说话、语音通话或语音消息时，录音和要念出来的文字直接发给火山引擎的豆包语音服务，由火山引擎按其隐私政策处理。
 - **内置浏览器：** 你访问的网站会收到常规的网络请求。
@@ -35,7 +36,7 @@ Fish Pocket 是独立的开源社区项目，与深度求索（DeepSeek）不存
 
 ### Fish Pocket 账号与额度（可选）
 
-Fish Pocket 账号是可选功能，登录后可以用 App 内购买的额度调用 DeepSeek 模型。只有登录并使用这个功能时，以下数据才会发给开发者运营的 Fish Pocket 服务器：
+Fish Pocket 账号是可选功能，登录后可以用 App 内购买的额度调用 DeepSeek 模型；在中国大陆版里，使用 Bot 需要登录。只有登录并使用这个功能时，以下数据才会发给开发者运营的 Fish Pocket 服务器：
 
 - **账号信息：** 用 Apple 登录时，Apple 提供的用户标识，以及你同意分享的姓名和邮箱；用手机号登录时，你的手机号和验证码。
 - **额度与购买：** 积分余额、App Store 的购买凭证，以及每次调用的模型名称、token 用量和扣除的积分；用语音时是录音时长、念出来的字数和扣除的积分；生图时是生成的张数、尺寸、参考图张数和扣除的积分。
@@ -51,15 +52,27 @@ Fish Pocket 账号是可选功能，登录后可以用 App 内购买的额度调
 
 登录凭证保存在本机的钥匙串里。你可以随时在「设置 → Fish Pocket 账号」退出登录，或注销账号；注销后账号无法恢复，剩余积分作废。
 
+### Bot：年龄、紧急联系人和使用时长（中国大陆版）
+
+按照相关政策，在中国大陆版里使用 Bot（私聊、群聊和语音通话）前，需要登录 Fish Pocket 账号并选择年龄段。登录只用来确认身份，Bot 仍使用你自己选择的模型服务，对话不会因为登录而经过我们的服务器（除非你选的就是 Fish Pocket 账号里的模型）。只使用普通会话的不需要这些信息，Fish Pocket Global（国际版）不收集下面这些。
+
+- **年龄段：** 已满 18 周岁、14–17 周岁或未满 14 周岁，不问具体年龄和生日。用来提供未成年人保护，以及统计年龄结构。
+- **紧急联系人：** 你填写的称呼和中国大陆手机号。未成年人必填，已满 18 周岁的可以不填。填写前请先取得对方同意。
+- **未成年人模式的设置：** 是否开启、是否不满 14 周岁、每天能用多少分钟。监护人密码只保存在你的设备上。
+- **使用时长：** 每天和 Bot 聊天、语音通话的分钟数，不含聊天内容。
+- **求助提示：** 你说到想伤害自己或者被骗时，App 会显示求助电话，并把类型和时间发给服务器，不含你说了什么。填写了紧急联系人的，我们可能通过阿里云短信服务给对方发一条提醒短信，写有你的手机号后四位，不含聊天内容，24 小时内最多一条。
+
+年龄段、紧急联系人和未成年人模式的设置保存到你注销账号为止，可以在「设置 → 安全使用」里修改；使用时长、求助提示和短信记录保存 180 天。注销账号时全部删除。它们不会出售，除法律另有规定外，也不会提供给第三方。
+
 ### 使用统计
 
 使用统计默认关闭。只有你在登录页勾选「允许发送使用统计」，或者在「设置 → 使用统计」里打开后，App 才会把使用统计发给开发者运营的服务器，用来了解哪些功能被用到、哪里容易出错，决定先改进什么，也用来排查问题。不勾选照样可以登录和使用 App。随时可以在「设置 → 使用统计」里关掉，关掉后不再发送，还没发出去的也一起丢掉。
 
 - **发送的内容：**
   - 用了哪些功能、什么时候、用了几次：在会话、Bot 或群聊里发了几条消息，是打字、语音还是通话里说的，附件来自相机还是相册；打开过哪些页面（如设置、连接器、购买页），点了新会话页上的哪张建议，新建 Bot 时从哪个模板开始；新建、修改、删除 Bot 和群聊，设置定时任务、连接器、聊天软件这类操作的次数；语音通话打了多久、怎么结束的；播放朗读和语音消息、打开 Mini App（自带的示例记名字，你自己做的只记次数）、安装和更新插件（不记插件名）、开关操控手机的次数；远程控制用了哪些功能（如新建会话、看 Git 改动、网页预览、云盘、共享、编排、开关「让电脑控制这台设备」），用的是哪种常见的智能体（只记种类，如 Claude Code，你自己接入的不记名字），以及从 App 打开 Agents Anywhere 的官网、下载页、App Store 页面、代码仓库和登录页的次数；从小组件、快捷指令、链接或系统分享打开 App 的次数（不记链接和分享的内容）。
-  - 新用户和购买走到哪一步：打开统计后第一次发消息、第一次收到回复；登录、绑定手机号、注销账号是否成功；购买时选了哪个商品、付款有没有完成、积分有没有到账（不含任何支付信息）。
+  - 新用户和购买走到哪一步：打开统计后第一次发消息、第一次收到回复；登录、绑定手机号、注销账号是否成功；购买时选了哪个商品、付款有没有完成、积分有没有到账（不含任何支付信息）；保存 DeepSeek API Key 时它有没有余额、能不能用（不含 Key 本身和余额数目）；对话、生图、语音通话或语音输入因为余额不足或 API Key 的问题停下时，出现了什么提示、你选了哪一项。
   - 智能体做的事：所有会话里（包括定时任务、聊天软件发来的消息、群聊和后台任务）调用了哪些工具和本机能力（只记名字，如「日历」「浏览器」）、出错几次，每一轮对话由什么开始（App、聊天软件、定时任务等）、怎么结束。
-  - 出错和快慢：引擎启动用了多久、有没有启动失败，对话、语音通话失败和连不上服务器时，以及远程控制登录、配对和操作失败时的错误类型或代码。
+  - 出错和快慢：引擎启动用了多久、有没有启动失败，对话、语音通话、语音输入、生图失败和连不上服务器时，以及远程控制登录、配对和操作失败时的错误类型或代码（生图失败只记属于哪一类，如没填 API Key、余额不足、没通过审核，不记你的描述和图片）。
   - App 每次启动，和每天一次的几项概况：是否登录 Fish Pocket 账号，默认用 Fish Pocket、DeepSeek 还是其他模型服务，有几个 Bot、群聊、自己做的 Mini App、连着的连接器和开着的定时任务，连着哪些聊天软件（只记平台，如微信），允许智能体用哪些本机能力，语音和朗读用的是哪家，桌宠和后台保活开没开，远程控制连了几台电脑，App 装了几天。
   - 另附 App 的版本、系统版本、机型、语言，以及 App 第一次打开时随机生成的安装 ID（不是广告标识符，删除 App 后重装就是新的）。统计本身只带这个安装 ID，不附账号标识，也不记 IP 地址；登录 Fish Pocket 账号时，服务器另外记下这个安装 ID 属于哪个账号（每天最多一次），这样统计就能按账号查看，比如排查某个账号遇到的问题、了解付费用户怎么使用 App。
 - **不发送的内容：** 你的对话和发的图片、文件，你写的任何文字（包括 Bot 和群聊的名字、设定），智能体读取的文件和命令输出，远程控制里的电脑名、服务器地址、会话和文件的任何信息，以及通讯录、日历这类本机数据。
@@ -73,7 +86,7 @@ Fish Pocket 账号是可选功能，登录后可以用 App 内购买的额度调
 
 ### 儿童
 
-本 App 不面向 13 岁以下的儿童。
+本 App 不面向 13 岁以下的儿童。在中国大陆版里，未满 18 周岁使用 Bot 要开启未成年人模式，由监护人设置密码和每天能用多长时间，不能购买积分和订阅；不满 14 周岁的，需要监护人阅读本政策并同意。
 
 ### 政策变更与联系方式
 
@@ -83,7 +96,7 @@ Fish Pocket 账号是可选功能，登录后可以用 App 内购买的额度调
 
 Fish Pocket is an independent open-source community project. It is not affiliated with, authorized by or endorsed by DeepSeek.
 
-**Unless you sign in to a Fish Pocket account or turn on usage statistics yourself, we do not collect your data.** Without either, the developer receives none of your conversations, files, account details or usage information. Only if you choose to sign in to Fish Pocket and use its credits, turn on usage statistics, or report a plugin in the plugin market, does the app send data to servers the developer runs; see "Fish Pocket account and credits", "Usage statistics" and "Plugin reports" below. The app contains no advertising, analytics or third-party tracking SDKs, and the official client's session log upload, message ratings, feedback and usage analytics are turned off in this build.
+**Unless you sign in to a Fish Pocket account or turn on usage statistics yourself, we do not collect your data.** Without either, the developer receives none of your conversations, files, account details or usage information. Only if you choose to sign in to Fish Pocket (to use its credits, or to use Bots in the mainland China edition), turn on usage statistics, or report a plugin in the plugin market, does the app send data to servers the developer runs; see "Fish Pocket account and credits", "Usage statistics" and "Plugin reports" below. The app contains no advertising, analytics or third-party tracking SDKs, and the official client's session log upload, message ratings, feedback and usage analytics are turned off in this build.
 
 ### What stays on your device
 
@@ -110,7 +123,7 @@ These connections happen only when you use the related feature, and the data goe
 
 ### Fish Pocket account and credits (optional)
 
-A Fish Pocket account is optional. Once signed in, you can use credits bought in the app to call DeepSeek models. Only when you sign in and use this feature is the following sent to the Fish Pocket servers the developer runs:
+A Fish Pocket account is optional. Once signed in, you can use credits bought in the app to call DeepSeek models; in the mainland China edition, using Bots requires signing in. Only when you sign in and use this feature is the following sent to the Fish Pocket servers the developer runs:
 
 - **Account details:** with Sign in with Apple, the user identifier Apple provides and the name and email you choose to share; with a phone number, your number and the verification code.
 - **Credits and purchases:** your credit balance, App Store purchase receipts, and for each request the model name, token usage and credits deducted; for voice, the length of the recording, the number of characters spoken and the credits deducted; for image generation, the number and size of the images made, the number of reference images and the credits deducted.
@@ -126,15 +139,27 @@ If you would rather they were not kept or reviewed, use your own DeepSeek accoun
 
 Sign-in tokens are kept in this device's Keychain. You can sign out or delete your account at any time in Settings → Fish Pocket credits; a deleted account cannot be restored and its remaining credits are forfeited.
 
+### Bots: age, emergency contact and time spent (mainland China edition)
+
+In line with the policies that apply in mainland China, using Bots (chats, group chats and voice calls) in the mainland China edition requires signing in to a Fish Pocket account and choosing your age group. Signing in only confirms who you are: Bots still use the model service you chose, and signing in does not route your conversations through our servers (unless the model you chose is one from your Fish Pocket account). Regular conversations need none of this, and Fish Pocket Global collects none of the following.
+
+- **Age group:** 18 or over, 14 to 17, or under 14. We do not ask your exact age or birthday. Used to protect minors and to count the age structure of our users.
+- **Emergency contact:** the name you give and a mainland China mobile number. Required for minors, optional for users 18 and over. Please get their consent before adding them.
+- **Minor mode settings:** whether it is on, whether the user is under 14, and how many minutes a day the app may be used. The guardian's passcode stays on your device.
+- **Time spent:** the minutes each day spent chatting and on calls with Bots, with no conversation content.
+- **Help prompts:** when you say that you want to hurt yourself or have been scammed, the app shows help line numbers and sends the servers what kind it was and when, without anything you said. If you gave an emergency contact, we may send them one text message through Alibaba Cloud's SMS service. It gives the last four digits of your phone number and contains nothing of your conversations; at most one is sent in 24 hours.
+
+Your age group, emergency contact and minor mode settings are kept until you delete your account, and you can change them in Settings → Safety. Time spent, help prompts and text message records are kept for 180 days. All of it is deleted when you delete your account. It is not sold, and is not shared with third parties except where the law requires.
+
 ### Usage statistics
 
 Usage statistics are off by default. Only if you tick "Allow sending usage statistics" on the sign-in page, or turn them on in Settings → Usage Statistics, does the app send them to servers the developer runs, so we can see which features are used and where things go wrong, decide what to improve first, and look into problems. You can sign in and use the app without ticking it. You can turn this off at any time in Settings → Usage Statistics; from then on nothing is sent, and what was not sent yet is discarded.
 
 - **What is sent:**
   - Which features you used, when, and how many times: how many messages you sent in a session, to a Bot or in a group chat, whether they were typed, dictated or said on a call, and whether attachments came from the camera or your photo library; which pages you opened (such as Settings, Connectors or the purchase page) and which suggestion you tapped on a new conversation and which template you started a new Bot from; how many times you created, edited or deleted Bots and group chats, or set up automations, connectors and chat apps; how long voice calls lasted and how they ended; how often read-aloud and voice messages were played, Mini Apps were opened (the bundled examples by name, the ones you made only as a count), plugins were installed or updated (not which ones), and phone control was started or stopped; how often the app was opened from a widget, a shortcut, a link or the share sheet (not the link or what was shared).
-  - How far new users and purchases get: the first message sent and the first reply received after you turn on statistics; whether signing in, adding a phone number or deleting the account went through; which product you picked when buying, and whether the payment went through and the credits arrived (no payment details of any kind).
+  - How far new users and purchases get: the first message sent and the first reply received after you turn on statistics; whether signing in, adding a phone number or deleting the account went through; which product you picked when buying, and whether the payment went through and the credits arrived (no payment details of any kind); when you save a DeepSeek API key, whether it has a balance and works (not the key itself or the amount); and when a chat, image generation, a voice call or voice input stops because of a balance or an API key, which notice appeared and which option you picked.
   - What the agent did: in every session (automations, messages from chat apps, group chats and background work included), which tools and device capabilities it used (by name only, such as "calendar" or "browser") and how many of them failed, what started each turn (the app, a chat app, an automation and so on) and how it ended.
-  - Errors and speed: how long the engine took to start and whether it failed to, and the kind or code of the error when a reply or a voice call fails or the server cannot be reached.
+  - Errors and speed: how long the engine took to start and whether it failed to, and the kind or code of the error when a reply, a voice call, voice input or image generation fails or the server cannot be reached (for a failed image only the kind, such as no API key, no balance or refused by content review, never your description or pictures).
   - Each time the app starts, and once a day a short overview: whether you are signed in to Fish Pocket; whether your default model service is Fish Pocket, DeepSeek or another one; how many Bots, group chats, Mini Apps of your own, connected connectors and active automations you have; which chat apps are connected (the platform only, such as WeChat); which device capabilities the agent may use; which services voice and read-aloud use; whether the desktop pet and keep-alive are on; how many computers remote control is set up with; and how many days the app has been installed.
   - Each upload also carries the app version, system version, device model and language, and an install ID the app generates at random when it first opens (not the advertising identifier; reinstalling the app gives a new one). The statistics themselves carry only that install ID: no account identifier is attached, and no IP address is recorded with them. While you are signed in to Fish Pocket, the server separately records which account the install ID belongs to (at most once a day), so the statistics can be looked up by account, for example to look into a problem an account ran into or to understand how paying users use the app.
 - **What is never sent:** your conversations, the pictures and files you send, anything you write (including the names and descriptions of Bots and group chats), the files and command output the agent reads, and on-device data such as contacts or calendars.
@@ -148,7 +173,7 @@ When you open the plugin market, the app reads the list of plugins taken down fr
 
 ### Children
 
-This app is not directed at children under 13.
+This app is not directed at children under 13. In the mainland China edition, using Bots under 18 requires minor mode: a guardian sets a passcode and how long the app may be used each day, and credits and subscriptions cannot be bought. Under 14, a guardian must read this policy and consent.
 
 ### Changes and contact
 

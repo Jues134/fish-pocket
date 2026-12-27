@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 
 /// The model picker in a blank conversation's top bar (a started one shows its
 /// title there: `SessionTitleMenu`): the model, with the line and the reasoning level under it.
-/// A tap opens the model list (`ModelSearchSheet`); a model's levels open right under it there,
-/// so a model and its level are picked in one go, as in the old menu.
+/// A tap opens the model list (`ModelSearchSheet`); a model tapped there is in use at once, with its
+/// levels right under it.
 struct ModelPicker: View {
     let model: SessionModel
     let context: ComposerContext
@@ -19,7 +19,7 @@ struct ModelPicker: View {
         } label: { title }
         .buttonStyle(.plain)
         .accessibilityLabel(Text("模型：\(context.modelName(model))") + Text(verbatim: detail.map { ", \($0)" } ?? ""))
-        .sheet(isPresented: $choosing) { ModelSearchSheet(model: model, context: context) }
+        .sheet(isPresented: $choosing) { ModelSearchSheet(model: model, context: context).sheetNotices() }
         // MS-03: a provider's key or adapter changed; the catalog the list shows follows.
         .onChange(of: app.modelCatalogRevision) {
             Task { await context.loadCatalog(app: app) }
@@ -231,7 +231,7 @@ struct ComposerView: View {
             if !folders.isEmpty { app.showToast(String(localized: "只有桌面端支持添加文件夹，请添加单个文件")) }
             composer.addFiles(urls.filter { !folders.contains($0) }, origin: .file)
         }
-        .sheet(isPresented: $showModels) { ModelSearchSheet(model: model, context: context) }
+        .sheet(isPresented: $showModels) { ModelSearchSheet(model: model, context: context).sheetNotices() }
         .sheet(isPresented: $voiceSetup) {
             NavigationStack {
                 VoiceInputSettingsPage { voiceSetup = false }
@@ -632,12 +632,16 @@ struct ComposerView: View {
         }
         Task {
             // The buzz says "speak now": it waits for the microphone, not the touch.
-            let failure = await voice.begin(live: { Haptics.firm() }, reachedLimit: releaseHold) { message in
+            let failure = await voice.begin(live: { Haptics.firm() }, reachedLimit: releaseHold) { error in
                 Haptics.error()
-                app.showToast(message)
+                voiceFailed(error)
             }
-            if let failure { app.showToast(failure) }
+            if let failure { voiceFailed(failure) }
         }
+    }
+
+    private func voiceFailed(_ error: Error) {
+        VoiceInputNotice.show(error, app: app) { voiceSetup = true }
     }
 
     private func releaseHold() {
@@ -651,7 +655,7 @@ struct ComposerView: View {
             case .cancelled: break
             case .tooShort: app.showToast(String(localized: "说话时间太短"))
             case .empty: app.showToast(String(localized: "没有听清，请再说一次"))
-            case .failed(let message): app.showToast(message)
+            case .failed(let error): voiceFailed(error)
             }
         }
     }

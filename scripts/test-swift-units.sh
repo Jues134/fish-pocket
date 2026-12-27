@@ -40,6 +40,7 @@ run MiniAppArchiveTests app/DshIOS/MiniApps/MiniAppArchive.swift
 run MarkdownListTests app/DshIOS/Core/MarkdownList.swift
 run MarkdownTableTests app/DshIOS/Core/MarkdownTable.swift
 run NameCheckTests app/DshIOS/Core/NameCheck.swift
+run WellbeingProfileTests app/DshIOS/Core/JSON.swift app/DshIOS/Wellbeing/WellbeingProfile.swift
 run BotTemplateTests app/DshIOS/Models/BotTemplates.swift
 run AvatarCheckTests app/DshIOS/Core/NameCheck.swift app/DshIOS/Core/AvatarCheck.swift
 run TelemetryNamesTests app/DshIOS/Core/JSON.swift app/DshIOS/Core/TelemetryNames.swift app/DshIOS/Core/TelemetryUpload.swift
@@ -50,4 +51,6 @@ run RemoteConversationTests -enable-bare-slash-regex app/DshIOS/Core/JSON.swift 
 run RemoteMentionsTests -enable-bare-slash-regex $remote/RemoteMentions.swift $remote/RemoteServiceRecord.swift
 run RemoteProjectFoldersTests -enable-bare-slash-regex app/DshIOS/Core/JSON.swift $remote/RemoteProtocol.swift $remote/RemoteModels.swift \
   $remote/RemoteParts.swift $remote/RemoteFileLinks.swift $remote/RemoteMentions.swift $remote/RemoteProjectFolders.swift
+run ImageGenFailureTests app/DshIOS/Models/ImageGenFailure.swift
+run DeepSeekKeyBalanceTests app/DshIOS/Models/DeepSeekKeyBalance.swift
 TZ=America/New_York run_objc AlarmDateTests native/ios-native/caps_alarm.m
