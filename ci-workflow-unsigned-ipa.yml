@@ -1,0 +1,36 @@
+# Temporary copy of the workflow YAML: move/copy this file to
+# .github/workflows/build-unsigned-ipa.yml on the GitHub web UI to enable it.
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-unsigned-ipa.yml"
+      - "scripts/ci-build-unsigned-ipa.sh"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+      - name: Build unsigned IPA
+        run: bash scripts/ci-build-unsigned-ipa.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: FishPocket-unsigned-ipa
+          path: build/FishPocket-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
