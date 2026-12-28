@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# retry: trigger a fresh run for runner allocation
 # CI helper: build an unencrypted (unsigned) arm64 Fish Pocket IPA for self-use,
 # e.g. installing on iDroid. Run on a macOS runner with Xcode 27 and Node 24.
 set -euo pipefail
